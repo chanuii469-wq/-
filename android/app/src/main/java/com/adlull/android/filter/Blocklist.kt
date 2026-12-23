@@ -261,9 +261,12 @@ class Blocklist private constructor(
                 val scanned = len
                 if (n > 0) len += n
                 var start = 0
-                for (i in scanned until len) if (buf[i] == NEWLINE) {
-                    count += parseBytes(buf, start, i, builder, flag)
-                    start = i + 1
+                for (i in scanned until len) {
+                    val c = buf[i]
+                    if (c <= CR && (c == LF || c == CR)) { // CRLF면 사이에 빈 줄이 하나 더 생길 뿐임
+                        count += parseBytes(buf, start, i, builder, flag)
+                        start = i + 1
+                    }
                 }
                 if (n < 0) return if (start < len) count + parseBytes(buf, start, len, builder, flag) else count
                 // 아직 끝나지 않은 줄은 앞으로 옮겨 이어 읽음
@@ -275,8 +278,8 @@ class Blocklist private constructor(
 
         /** buf[from, to)의 한 줄을 해석 */
         private fun parseBytes(buf: ByteArray, from: Int, to: Int, builder: Builder, flag: Int): Int {
-            var end = if (to > from && buf[to - 1] == '\r'.code.toByte()) to - 1 else to
-            if (from == end) return 0
+            if (from == to) return 0
+            var end = to
             var i = from
             when (buf[from].toInt().toChar()) {
                 '!', '#', '[' -> return 0 // 주석
@@ -309,10 +312,11 @@ class Blocklist private constructor(
                 builder.add(h, flag)
                 return 1
             }
-            return String(buf, from, to - from, Charsets.UTF_8).lineSequence().sumOf { parseLine(it, builder, flag) }
+            return parseLine(String(buf, from, to - from, Charsets.UTF_8), builder, flag)
         }
 
-        private const val NEWLINE = '\n'.code.toByte()
+        private const val LF = '\n'.code.toByte()
+        private const val CR = '\r'.code.toByte()
         private const val MAX_DOMAIN = 253
         private val HOSTS_PREFIX = "0.0.0.0 ".toByteArray()
         private val LOCALHOST = "localhost.localdomain".let { hash(it, 0, it.length) }

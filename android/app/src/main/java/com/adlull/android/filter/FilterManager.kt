@@ -136,8 +136,11 @@ object FilterManager {
                     category = it.optInt("category", Blocklist.ADS),
                 )
             }.filter { it.custom || DEFAULTS.any { d -> d.id == it.id } } // 없어진 기본 목록 제거
-                .map { s -> DEFAULTS.firstOrNull { it.id == s.id }?.let { d -> 
-                    s.copy(url = d.url, category = d.category, etag = if (d.url == s.url) s.etag else "")
+                .map { s -> DEFAULTS.firstOrNull { it.id == s.id }?.let { d -> // 기본 목록의 이름·설명·주소는 새 버전 것을 씀
+                    s.copy(
+                        name = d.name, url = d.url, description = d.description, category = d.category,
+                        etag = if (d.url == s.url) s.etag else "",
+                    )
                 } ?: s }
             // 새 버전에서 추가된 기본 목록 합치기
             saved + DEFAULTS.filter { d -> saved.none { it.id == d.id } }

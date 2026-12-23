@@ -163,9 +163,8 @@ class BlocklistRulesTest {
             "127.0.0.1 l.example", ":: six.example", "1.1.1.1 no.example", "! 주석 \$badfilter", "# 주석", "[Adblock Plus]", "  ||space.example^  ",
             "||한글.example^", "\uFEFF||bom.example^", "##.ad", "a.b##.ad", "a.b #메모", "", " ", long(252), long(253), long(254), "! " + "x".repeat(200_000),
         )
-        for (line in tricky) for (end in listOf("", "\n", "\r\n")) assertSameResult(line + end)
-        assertSameResult(tricky.joinToString("\n"))
-        assertSameResult(tricky.joinToString("\r\n"))
+        for (line in tricky) for (end in listOf("", "\n", "\r\n", "\r")) assertSameResult(line + end)
+        for (end in listOf("\n", "\r\n", "\r", "\n\r")) assertSameResult("! 제목$end" + tricky.joinToString(end))
 
         val random = Random(7)
         val chars = "||@^\$.0 a-_*#!/A\tb1.c"
@@ -174,7 +173,7 @@ class BlocklistRulesTest {
                 val body = String(CharArray(random.nextInt(0, 12)) { chars[random.nextInt(chars.length)] })
                 listOf("", "||", "||", "@@||", "0.0.0.0 ", "|").random(random) + body + listOf("", "^", "^", ".com^", "^|").random(random)
             }
-            assertSameResult(lines.joinToString(if (it % 2 == 0) "\n" else "\r\n"), random)
+            assertSameResult(lines.joinToString(listOf("\n", "\r\n", "\r")[it % 3]), random)
         }
     }
 
