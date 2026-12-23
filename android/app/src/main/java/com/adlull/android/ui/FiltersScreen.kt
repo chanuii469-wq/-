@@ -2,6 +2,8 @@ package com.adlull.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +57,7 @@ import java.util.Locale
 
 private const val DOWNLOAD_FAILED = "목록을 받지 못했어요. 주소나 인터넷 연결을 확인해 주세요"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FiltersScreen(modifier: Modifier) {
     val ctx = LocalContext.current
@@ -84,14 +87,18 @@ fun FiltersScreen(modifier: Modifier) {
                     "차단 규칙 %,d개 사용 중".format(rules),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 글자를 크게 쓰면 버튼이 다음 줄로 내려감
+                FlowRow(
+                    Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Button(enabled = !busy, onClick = {
                         runToEnd(ctx) {
                             val failed = FilterManager.updateAll()
                             if (failed.isEmpty()) "필터를 업데이트했어요" else "실패: ${failed.joinToString()}"
                         }
                     }) {
-                        Icon(Icons.Filled.Refresh, null); Spacer(Modifier.height(0.dp)); Text(" 모두 업데이트")
+                        Icon(Icons.Filled.Refresh, null); Text(" 모두 업데이트")
                     }
                     OutlinedButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, null); Text(" 목록 추가") }
                 }
@@ -100,17 +107,19 @@ fun FiltersScreen(modifier: Modifier) {
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(s.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f, fill = false))
-                                CategoryBadge(s.category)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(s.name, Modifier.align(Alignment.CenterVertically), fontWeight = FontWeight.Bold)
+                                CategoryBadge(s.category, Modifier.align(Alignment.CenterVertically))
                             }
-                            if (s.description.isNotEmpty()) Text(s.description, style = MaterialTheme.typography.bodySmall)
+                            if (s.description.isNotEmpty()) Text(
+                                s.description, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall,
+                            )
                             val info = buildList {
                                 if (s.ruleCount > 0) add("규칙 %,d개".format(s.ruleCount))
                                 if (s.remote) add(if (s.lastUpdated > 0) "업데이트 ${fmt.format(Date(s.lastUpdated))}" else "아직 다운로드 안 됨")
                             }.joinToString(" · ")
                             if (info.isNotEmpty()) Text(
-                                info, style = MaterialTheme.typography.bodySmall,
+                                info, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -178,10 +187,10 @@ fun FiltersScreen(modifier: Modifier) {
 }
 
 @Composable
-fun CategoryBadge(category: Int) {
+private fun CategoryBadge(category: Int, modifier: Modifier) {
     val (text, color) = when (category) {
         Blocklist.TRACKERS -> "추적기" to MaterialTheme.colorScheme.tertiary
-        Blocklist.NONE -> "허용" to MaterialTheme.colorScheme.outline
+        Blocklist.NONE -> "허용" to MaterialTheme.colorScheme.onSurfaceVariant
         Blocklist.USER -> "사용자" to MaterialTheme.colorScheme.secondary
         else -> "광고" to MaterialTheme.colorScheme.primary
     }
@@ -189,8 +198,7 @@ fun CategoryBadge(category: Int) {
         text,
         color = color,
         style = MaterialTheme.typography.labelSmall,
-        modifier = Modifier
-            .padding(start = 6.dp)
+        modifier = modifier
             .border(1.dp, color, RoundedCornerShape(50))
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )

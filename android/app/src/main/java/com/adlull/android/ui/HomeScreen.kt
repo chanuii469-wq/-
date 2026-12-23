@@ -43,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import com.adlull.android.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +105,7 @@ fun HomeScreen(modifier: Modifier, onStart: () -> Unit) {
         )
         Text(
             if (running) "모든 앱의 광고·추적기를 차단하고 있어요" else "가운데 버튼을 눌러 광고 차단을 시작하세요",
+            textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
@@ -138,7 +140,7 @@ fun HomeScreen(modifier: Modifier, onStart: () -> Unit) {
         }
         Text(
             "차단 규칙 %,d개 사용 중".format(rules) + (dnsInfo?.let { "\n$it" } ?: ""),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -175,7 +177,7 @@ private fun RankCard(title: String, items: List<Pair<String, Int>>) {
             Text(title, fontWeight = FontWeight.Bold)
             items.take(5).forEach { (name, n) ->
                 Row {
-                    Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(name, Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("%,d".format(n), color = MaterialTheme.colorScheme.primary)
                 }
             }
