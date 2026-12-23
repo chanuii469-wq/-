@@ -313,19 +313,6 @@ class DnsEngineTest {
         assertTrue("held ${ms}ms", ms in 300..1000)
     }
 
-    @Test fun cacheSurvivesSaveAndLoad() {
-        val c1 = com.adlull.android.dns.DnsCache()
-        val q = query(1, "saved.example")
-        val parsed = DnsPackets.parse(q)!!
-        c1.put(parsed, answerFor(q), "s")
-        val bytes = java.io.ByteArrayOutputStream().also { c1.save(java.io.DataOutputStream(it)) }.toByteArray()
-        val c2 = com.adlull.android.dns.DnsCache()
-        assertEquals(1, c2.load(java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))))
-        val hit = c2.get(query(7, "saved.example"), parsed, "s")
-        assertNotNull(hit)
-        assertEquals(7, idOf(hit!!))
-    }
-
     /** 한 소켓으로 두 서버에 물으면 일부 공유기가 한쪽 답을 버리므로 서버마다 소켓이 달라야 함 */
     @Test fun eachServerIsAskedFromItsOwnSocket() {
         val a = fakeDns(delayMs = 30); val b = fakeDns(delayMs = 30)

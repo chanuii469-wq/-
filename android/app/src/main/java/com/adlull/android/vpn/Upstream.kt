@@ -21,8 +21,11 @@ class Upstream(context: Context, private val onNetworkChanged: () -> Unit = {}) 
     @Volatile private var sysAt = 0L
     private val fixed = HashMap<UpstreamDns, List<InetSocketAddress>>()
 
+    @Volatile private var networkId = 0L
+
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            networkId = network.networkHandle
             sysAt = 0
             onNetworkChanged()
         }
@@ -38,7 +41,8 @@ class Upstream(context: Context, private val onNetworkChanged: () -> Unit = {}) 
         runCatching { cm.unregisterNetworkCallback(netCallback) }
     }
 
-    fun scope(): String = Prefs.hot.let { "${it.upstream.name}:${it.useDoh}" }
+    /** 캐시 구분값. 네트워크마다 답이 다를 수 있어(로그인 화면으로 돌리는 와이파이, 공유기 내부 주소) 섞지 않음 */
+    fun scope(): String = Prefs.hot.let { "${it.upstream.name}:${it.useDoh}:$networkId" }
 
     fun dohUrl(): String? = Prefs.hot.let {
         if (it.upstream.supportsDoh && it.useDoh) it.upstream.dohUrl else null

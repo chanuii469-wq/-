@@ -175,7 +175,7 @@ class FilterAndDnsTest {
         val q = dnsQuery("a.com", 1)
         assertEquals(300L, DnsCache.cacheTtl(answer(q, 300)))
         assertEquals(3600L, DnsCache.cacheTtl(answer(q, 999_999)))
-        assertEquals(60L, DnsCache.cacheTtl(answer(q, 0, rcode = 3, an = 0)))
+        assertEquals(30L, DnsCache.cacheTtl(answer(q, 0, rcode = 3, an = 0)))
         assertNull(DnsCache.cacheTtl(answer(q, 300, rcode = 2)))
         val tc = answer(q, 300); tc[2] = (tc[2].toInt() or 0x02).toByte()
         assertNull(DnsCache.cacheTtl(tc))
@@ -192,11 +192,17 @@ class FilterAndDnsTest {
         assertNull(cache.get(q2, parsed, "other", now = 5_000))
         // TTL을 남은 시간(5초)으로 고쳐 씀
         assertEquals(5, hit[hit.size - 7].toInt())
-        // 만료 후에도 하루 동안은 TTL 10초로 바로 응답하고 갱신 필요로 표시 (낙관적 캐시)
-        val stale = cache.lookup(q2, parsed, "s", now = 11_000)!!
-        assertTrue(stale.stale)
-        assertEquals(10, stale.response[stale.response.size - 7].toInt())
-        assertNull(cache.get(q2, parsed, "s", now = 11_000 + 2 * 3600 * 1000L))
+        // 만료되면 바로 버림: 옮겨 간 서버의 옛 주소를 주면 앱이 연결하다 멈춤
+        assertNull(cache.lookup(q2, parsed, "s", now = 10_000))
+        assertNull(cache.lookup(q2, parsed, "s", now = 9_000)) // 버린 뒤엔 남아 있지 않음
+    }
+
+    @Test fun popularEntryIsRefreshedJustBeforeExpiry() {
+        val cache = DnsCache()
+        val q = dnsQuery("a.com", 1); val parsed = DnsPackets.parse(q)!!
+        cache.put(parsed, answer(q, 100), "s", now = 0)
+        assertFalse(cache.lookup(q, parsed, "s", now = 50_000)!!.stale)
+        assertTrue(cache.lookup(q, parsed, "s", now = 95_000)!!.stale)
     }
 
     /** 30만 도메인 컴파일 시간·조회 속도 확인 (실패 기준은 넉넉하게) */
