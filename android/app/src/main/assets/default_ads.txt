@@ -4,7 +4,6 @@ googlesyndication.com
 googleadservices.com
 adservice.google.com
 pagead2.googlesyndication.com
-googletagservices.com
 adnxs.com
 adsrvr.org
 advertising.com
@@ -14,7 +13,6 @@ criteo.net
 taboola.com
 outbrain.com
 pubmatic.com
-rubiconproject.com
 openx.net
 casalemedia.com
 smartadserver.com
@@ -55,8 +53,6 @@ tenping.kr
 adop.cc
 ad.daum.net
 display.ad.daum.net
-adcr.naver.com
-siape.veta.naver.com
 ! 모바일 앱 광고 SDK
 admob.com
 googleads.g.doubleclick.net
@@ -74,7 +70,6 @@ ironsrc.com
 supersonicads.com
 vungle.com
 chartboost.com
-inmobi.com
 adcolony.com
 startappservice.com
 tapjoy.com
@@ -90,10 +85,10 @@ an.facebook.com
 ads.tiktok.com
 adx.ads.vk.com
 yandexadexchange.net
-adfox.ru
 cauly.co.kr
-manplus.co.kr
 adlibr.com
 admixer.co.kr
-igaworks.com
 adbrix.io
+fastlane.rubiconproject.com
+ads.rubiconproject.com
+eus.rubiconproject.com

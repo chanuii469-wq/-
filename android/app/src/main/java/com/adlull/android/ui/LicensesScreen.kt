@@ -53,6 +53,14 @@ private val FILTER_LISTS = listOf(
         "github.com/AdguardTeam/AdGuardSDNSFilter · 앱에 포함되지 않으며 켜면 배포처에서 직접 내려받음",
     ),
     Notice(
+        "List-KR DNS", "List-KR contributors", "GNU GPL v3.0",
+        "github.com/List-KR/List-KR · 앱에 포함되지 않으며 켜면 배포처에서 직접 내려받음",
+    ),
+    Notice(
+        "HaGeZi DNS Blocklists (Light, Pro mini)", "HaGeZi", "GNU GPL v3.0",
+        "github.com/hagezi/dns-blocklists · 앱에 포함되지 않으며 켜면 배포처에서 직접 내려받음",
+    ),
+    Notice(
         "StevenBlack Unified hosts", "Steven Black", "MIT License",
         "github.com/StevenBlack/hosts · 앱에 포함되지 않으며 켜면 배포처에서 직접 내려받음",
     ),

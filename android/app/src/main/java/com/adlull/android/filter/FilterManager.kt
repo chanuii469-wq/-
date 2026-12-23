@@ -2,6 +2,7 @@ package com.adlull.android.filter
 
 import android.content.Context
 import android.util.Log
+import com.adlull.android.BuildConfig
 import com.adlull.android.Prefs
 import com.adlull.android.Stats
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,8 @@ data class FilterSub(
 object FilterManager {
     private const val TAG = "FilterManager"
     private const val MAX_BYTES = 40L * 1024 * 1024
-    private const val CACHE_VERSION = "v1"
+    /** 앱을 업데이트하면(내장 목록·해석기가 바뀔 수 있음) 항상 다시 만듦 */
+    private const val CACHE_VERSION = "v2-${BuildConfig.VERSION_CODE}"
 
     private val DEFAULTS = listOf(
         FilterSub("builtin_ads", "Adlull 기본 광고 목록", "asset:default_ads.txt", "앱 광고 SDK·국내외 광고 네트워크 (내장)"),
@@ -46,9 +48,28 @@ object FilterManager {
             "분석·추적 도구 (내장)", category = Blocklist.TRACKERS,
         ),
         FilterSub(
+            "builtin_compat", "호환성 예외", "asset:default_compat.txt",
+            "막으면 사이트가 느려지거나 멈추는 도메인은 허용 (내장)", category = Blocklist.NONE,
+        ),
+        FilterSub(
             "adguard_dns", "AdGuard DNS 필터",
             "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
             "모바일에 최적화된 광고·추적기 목록", enabled = true,
+        ),
+        FilterSub(
+            "listkr_dns", "List-KR DNS",
+            "https://cdn.jsdelivr.net/npm/@list-kr/filterslists@latest/dist/filterslist-DNS.txt",
+            "국내 웹사이트·앱의 광고와 추적기",
+        ),
+        FilterSub(
+            "hagezi_light", "HaGeZi Light",
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
+            "사이트가 깨지지 않는 선에서 광고·추적기를 더 폭넓게 차단",
+        ),
+        FilterSub(
+            "hagezi_pro_mini", "HaGeZi Pro mini (강력)",
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
+            "오류 수집·원격 측정까지 차단. 일부 앱에 문제가 생길 수 있음", enabled = false,
         ),
         FilterSub(
             "stevenblack", "StevenBlack Unified hosts",
@@ -65,6 +86,10 @@ object FilterManager {
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
+
+    /** 차단 목록을 한 번이라도 불러왔는지 (VPN은 이걸 기다렸다 켬) */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready
 
     private val _ruleCount = MutableStateFlow(0)
     val ruleCount: StateFlow<Int> = _ruleCount
@@ -183,8 +208,8 @@ object FilterManager {
     }
 
     private suspend fun download(s: FilterSub): Boolean = withContext(Dispatchers.IO) {
+        val tmp = File(dir(), "${s.id}.tmp")
         try {
-            val tmp = File(dir(), "${s.id}.tmp")
             var url = URL(s.url)
             var conn: HttpURLConnection
             var redirects = 0
@@ -218,7 +243,6 @@ object FilterManager {
                 }
             }
             conn.disconnect()
-            // 규칙 수 계산
             // 규칙이 하나라도 있는지만 확인 (전체 해석은 rebuild에서 한 번만 함)
             val valid = tmp.useLines { seq -> seq.any { Blocklist.parseRule(it) != null } }
             if (!valid) throw IllegalStateException("no rules")
@@ -227,6 +251,7 @@ object FilterManager {
             true
         } catch (e: Exception) {
             Log.w(TAG, "download failed: ${s.url}", e)
+            tmp.delete()
             false
         }
     }
@@ -264,6 +289,7 @@ object FilterManager {
             }
             Stats.blocklist = list
             _ruleCount.value = list.size
+            _ready.value = true
         }
     }
 

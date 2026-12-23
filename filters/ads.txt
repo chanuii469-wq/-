@@ -4,7 +4,6 @@ googlesyndication.com
 googleadservices.com
 adservice.google.com
 pagead2.googlesyndication.com
-googletagservices.com
 adnxs.com
 adsrvr.org
 advertising.com
@@ -14,7 +13,6 @@ criteo.net
 taboola.com
 outbrain.com
 pubmatic.com
-rubiconproject.com
 openx.net
 casalemedia.com
 smartadserver.com
@@ -56,5 +54,6 @@ tenping.kr
 adop.cc
 ad.daum.net
 display.ad.daum.net
-adcr.naver.com
-siape.veta.naver.com
+fastlane.rubiconproject.com
+ads.rubiconproject.com
+eus.rubiconproject.com

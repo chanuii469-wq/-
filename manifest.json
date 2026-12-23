@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Adlull - 광고 차단기",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "광고, 추적기, 팝업을 차단하는 가벼운 광고 차단 확장 프로그램",
   "permissions": [
     "declarativeNetRequest",

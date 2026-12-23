@@ -9,76 +9,139 @@ import java.io.DataOutputStream
  * 도메인 문자열 대신 64비트 해시를 분류별 정렬 배열에 저장한다.
  * 30만 개 기준 HashMap<String> 약 30MB → 약 2.4MB. 64비트 해시라 충돌 확률은 사실상 0.
  * 조회는 도메인과 모든 상위 도메인(서브도메인 포함 차단)을 이진 탐색한다.
+ * 와일드카드처럼 해시로 못 찾는 규칙은 [HostPattern]으로 따로 비교한다.
+ *
+ * 우선순위: 사용자 허용 > 사용자 차단 > 목록 허용 > 목록 차단
  */
 class Blocklist private constructor(
     private val ads: LongArray,
     private val trackers: LongArray,
     private val user: LongArray,
     private val allow: LongArray,
+    private val userAllow: LongArray,
+    private val patterns: List<HostPattern>,
     /** 중복을 뺀 차단 도메인 수 */
     val size: Int,
 ) {
-    /** 일치한 분류 플래그(0이면 차단 대상 아님). 허용 규칙이 우선한다. */
-    fun match(domain: String): Int {
+    /** 뒷부분 도메인(예: aliyuncs.com)이 정해진 패턴은 그 해시로 묶어 두고 필요할 때만 비교 */
+    private val bySuffix = HashMap<Long, ArrayList<HostPattern>>()
+    private val loose = ArrayList<HostPattern>()
+
+    init {
+        for (p in patterns) {
+            val key = p.suffixKey()
+            if (key == null) loose.add(p) else bySuffix.getOrPut(key) { ArrayList(2) }.add(p)
+        }
+    }
+
+    /** 일치한 분류 플래그(0이면 차단 대상 아님) */
+    fun match(domain: String): Int = lookup(domain).let { if (it == ALLOWED) 0 else it }
+
+    /** 허용 규칙(사용자 또는 목록)에 걸린 이름인가 */
+    fun isAllowed(domain: String): Boolean = lookup(domain) == ALLOWED
+
+    private fun lookup(domain: String): Int {
         var end = domain.length
         while (end > 0 && domain[end - 1] == '.') end--
-        if (end == 0 || size == 0) return 0
-        var flags = 0
+        if (end == 0) return 0
+        var hit = 0
         var start = 0
         while (true) {
             val h = hash(domain, start, end)
-            if (allow.isNotEmpty() && allow.binarySearch(h) >= 0) return 0
-            if (ads.binarySearch(h) >= 0) flags = flags or ADS
-            if (trackers.binarySearch(h) >= 0) flags = flags or TRACKERS
-            if (user.binarySearch(h) >= 0) flags = flags or USER
+            if (userAllow.binarySearch(h) >= 0) return ALLOWED
+            if (allow.binarySearch(h) >= 0) hit = hit or ALLOWED
+            if (ads.binarySearch(h) >= 0) hit = hit or ADS
+            if (trackers.binarySearch(h) >= 0) hit = hit or TRACKERS
+            if (user.binarySearch(h) >= 0) hit = hit or USER
+            if (bySuffix.isNotEmpty()) bySuffix[h]?.let { hit = hit or matchPatterns(it, domain, end) }
             val dot = domain.indexOf('.', start)
-            if (dot < 0 || dot >= end) return flags
+            if (dot < 0 || dot >= end) break
             start = dot + 1
         }
+        if (loose.isNotEmpty()) hit = hit or matchPatterns(loose, domain, end)
+        return when {
+            hit and USER != 0 -> USER
+            hit and ALLOWED != 0 -> ALLOWED
+            else -> hit
+        }
+    }
+
+    private fun matchPatterns(list: List<HostPattern>, domain: String, end: Int): Int {
+        var hit = 0
+        for (i in list.indices) {
+            val p = list[i]
+            val f = if (p.allow) ALLOWED else p.flag
+            if (hit and f != f && p.matches(domain, end)) hit = hit or f
+        }
+        return hit
     }
 
     fun isBlocked(domain: String) = match(domain) != 0
 
     fun writeTo(out: DataOutputStream) {
         out.writeInt(size)
-        for (a in arrayOf(ads, trackers, user, allow)) {
+        for (a in arrayOf(ads, trackers, user, allow, userAllow)) {
             out.writeInt(a.size)
             for (v in a) out.writeLong(v)
         }
+        out.writeInt(patterns.size)
+        for (p in patterns) p.writeTo(out)
     }
 
     /** 규칙을 모아 Blocklist를 만든다. */
     class Builder {
-        private val lists = Array(4) { LongList() }
+        private val ads = LongList()
+        private val trackers = LongList()
+        private val user = LongList()
+        private val allowed = LongList()
+        private val userAllowed = LongList()
+        private val disabled = HashSet<Long>()
+        private val patterns = LinkedHashSet<HostPattern>()
 
         fun add(domain: String, flag: Int) {
             val h = hash(domain, 0, domain.length)
             when (flag) {
-                TRACKERS -> lists[1].add(h)
-                USER -> lists[2].add(h)
-                else -> lists[0].add(h)
+                TRACKERS -> trackers.add(h)
+                USER -> user.add(h)
+                else -> ads.add(h)
             }
         }
 
-        fun allow(domain: String) = lists[3].add(hash(domain, 0, domain.length))
+        fun allow(domain: String, flag: Int = ADS) {
+            (if (flag == USER) userAllowed else allowed).add(hash(domain, 0, domain.length))
+        }
+
+        /** $badfilter: 목록이 스스로 취소한 규칙. 같은 도메인의 목록 차단 규칙을 없앤다. */
+        fun disable(domain: String) { disabled.add(hash(domain, 0, domain.length)) }
+
+        fun add(pattern: HostPattern) { patterns.add(pattern) }
 
         fun build(): Blocklist {
-            val (a, t, u, w) = lists.map { it.sortedUnique() }
-            return Blocklist(a, t, u, w, unionSize(a, t, u))
+            val a = ads.sortedUnique(disabled)
+            val t = trackers.sortedUnique(disabled)
+            val u = user.sortedUnique()
+            return Blocklist(
+                a, t, u, allowed.sortedUnique(), userAllowed.sortedUnique(), patterns.toList(),
+                unionSize(a, t, u) + patterns.count { !it.allow },
+            )
         }
     }
 
     companion object {
+        /** 차단 규칙이 없는(허용 전용) 목록 */
+        const val NONE = 0
         const val ADS = 1
         const val TRACKERS = 2
         const val USER = 4
+        private const val ALLOWED = 8
 
         val EMPTY = Builder().build()
 
         fun readFrom(input: DataInputStream): Blocklist {
             val size = input.readInt()
-            val arrays = Array(4) { LongArray(input.readInt()).also { a -> for (i in a.indices) a[i] = input.readLong() } }
-            return Blocklist(arrays[0], arrays[1], arrays[2], arrays[3], size)
+            val a = Array(5) { LongArray(input.readInt()).also { a -> for (i in a.indices) a[i] = input.readLong() } }
+            val patterns = List(input.readInt()) { HostPattern.readFrom(input) }
+            return Blocklist(a[0], a[1], a[2], a[3], a[4], patterns, size)
         }
 
         /** FNV-1a 64비트. 대문자는 소문자로 취급 (문자열 할당 없이 부분 문자열 해시) */
@@ -110,7 +173,7 @@ class Blocklist private constructor(
 
         private val HOST_IPS = setOf("0.0.0.0", "127.0.0.1", "::", "::1", "::0", "0:0:0:0:0:0:0:0")
         private val SKIP = setOf("localhost", "localhost.localdomain", "local", "broadcasthost", "ip6-localhost", "ip6-loopback")
-        private val OK_OPTIONS = setOf("important", "all", "third-party", "3p")
+        internal val OK_OPTIONS = setOf("important", "all", "third-party", "3p")
 
         /** 도메인 형식 검사 (정규식보다 빠른 수동 검사): 영문·숫자·_- 라벨 2개 이상 */
         private fun isDomain(s: String): Boolean {
@@ -174,9 +237,127 @@ class Blocklist private constructor(
 
         /** 한 줄을 해석해 builder에 추가. @return 규칙이면 1, 아니면 0 */
         fun parseLine(raw: String, builder: Builder, flag: Int = ADS): Int {
-            val (domain, isAllow) = parseRule(raw) ?: return 0
-            if (isAllow) builder.allow(domain) else builder.add(domain, flag)
+            val rule = parseRule(raw)
+            if (rule != null) {
+                if (rule.second) builder.allow(rule.first, flag) else builder.add(rule.first, flag)
+                return 1
+            }
+            val l = raw.trim()
+            if (l.endsWith("\$badfilter")) {
+                parseRule(l.removeSuffix("\$badfilter"))?.let { builder.disable(it.first) }
+                return 0
+            }
+            val p = HostPattern.parse(l, flag) ?: return 0
+            builder.add(p)
             return 1
+        }
+    }
+}
+
+/**
+ * 해시로 찾을 수 없는 규칙: 와일드카드(||ads*.example.com^), 이름 앞부분만(||adserver.),
+ * 정확히 그 이름만(|www.example.com^|) 등. AdGuard 목록에 수백 개 있다.
+ */
+data class HostPattern(
+    val body: String,
+    val anchor: Int,
+    val toEnd: Boolean,
+    val allow: Boolean,
+    val flag: Int,
+) {
+    private val parts = body.split('*')
+
+    /** domain의 앞 end글자가 이 규칙에 맞는지 */
+    fun matches(domain: String, end: Int): Boolean = when (anchor) {
+        BEGIN -> matchFrom(domain, end, 0, false)
+        LABEL -> {
+            var at = 0
+            var ok = false
+            while (!ok) {
+                ok = matchFrom(domain, end, at, false)
+                val dot = domain.indexOf('.', at)
+                if (dot < 0 || dot + 1 >= end) break
+                at = dot + 1
+            }
+            ok
+        }
+        else -> matchFrom(domain, end, 0, true)
+    }
+
+    private fun matchFrom(d: String, end: Int, from: Int, floating: Boolean): Boolean {
+        var pos = from
+        for (i in parts.indices) {
+            val part = parts[i]
+            val last = i == parts.lastIndex
+            val free = i > 0 || floating // 앞에 *가 있거나 위치 제한이 없는 조각
+            if (last && toEnd) {
+                val at = end - part.length
+                return at >= pos && (free || at == pos) && d.regionMatches(at, part, 0, part.length, ignoreCase = true)
+            }
+            if (part.isEmpty()) continue
+            if (!free) {
+                if (pos + part.length > end || !d.regionMatches(pos, part, 0, part.length, ignoreCase = true)) return false
+                pos += part.length
+            } else {
+                val at = d.indexOf(part, pos, ignoreCase = true)
+                if (at < 0 || at + part.length > end) return false
+                pos = at + part.length
+            }
+        }
+        return true
+    }
+
+    /** 이 규칙이 맞으려면 반드시 끝나야 하는 도메인의 해시. 정할 수 없으면 null */
+    fun suffixKey(): Long? {
+        if (!toEnd) return null
+        val tail = parts.last()
+        val whole = parts.size == 1 && anchor != ANYWHERE
+        val s = if (whole) tail else tail.substringAfter('.', "")
+        return if (s.isEmpty()) null else Blocklist.hash(s, 0, s.length)
+    }
+
+    fun writeTo(out: DataOutputStream) {
+        out.writeUTF(body)
+        out.writeByte(anchor)
+        out.writeBoolean(toEnd)
+        out.writeBoolean(allow)
+        out.writeByte(flag)
+    }
+
+    companion object {
+        /** 이름 안 어디든 */
+        const val ANYWHERE = 0
+        /** 점(.) 바로 뒤나 맨 앞 (||) */
+        const val LABEL = 1
+        /** 맨 앞만 (|) */
+        const val BEGIN = 2
+
+        fun readFrom(input: DataInputStream) = HostPattern(
+            input.readUTF(), input.readByte().toInt(), input.readBoolean(), input.readBoolean(), input.readByte().toInt(),
+        )
+
+        /** 도메인 이름만 다루는 규칙이면 해석, 아니면(경로·정규식·지원 안 하는 옵션) null */
+        fun parse(line: String, flag: Int): HostPattern? {
+            var l = line.trim()
+            if (l.isEmpty() || l[0] == '!' || l[0] == '#' || l[0] == '[' || l[0] == '/') return null
+            val allow = l.startsWith("@@")
+            if (allow) l = l.substring(2)
+            val dollar = l.indexOf('$')
+            if (dollar >= 0) {
+                if (!l.substring(dollar + 1).split(',').all { it.trim().lowercase() in Blocklist.OK_OPTIONS }) return null
+                l = l.substring(0, dollar)
+            }
+            var anchor = ANYWHERE
+            if (l.startsWith("||")) { anchor = LABEL; l = l.substring(2) }
+            else if (l.startsWith("|")) { anchor = BEGIN; l = l.substring(1) }
+            var toEnd = false
+            while (l.endsWith("^") || l.endsWith("|")) { toEnd = true; l = l.dropLast(1) }
+            l = l.lowercase()
+            // 너무 짧거나 점도 없는 낱말은 엉뚱한 도메인까지 걸리므로 받지 않음
+            if (anchor == ANYWHERE && '.' !in l) return null
+            if (l.count { it != '*' && it != '.' } < 4) return null
+            if (!l.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' || it == '.' || it == '*' }) return null
+            return HostPattern(l, anchor, toEnd, allow, flag)
         }
     }
 }
@@ -191,11 +372,11 @@ private class LongList {
         a[n++] = v
     }
 
-    fun sortedUnique(): LongArray {
+    fun sortedUnique(except: Set<Long> = emptySet()): LongArray {
         val s = a.copyOf(n)
         s.sort()
         var w = 0
-        for (i in s.indices) if (i == 0 || s[i] != s[i - 1]) s[w++] = s[i]
+        for (i in s.indices) if ((i == 0 || s[i] != s[i - 1]) && (except.isEmpty() || s[i] !in except)) s[w++] = s[i]
         return s.copyOf(w)
     }
 }

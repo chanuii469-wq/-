@@ -121,7 +121,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||googletagservices.com^",
+      "urlFilter": "||adnxs.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -144,7 +144,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adnxs.com^",
+      "urlFilter": "||adsrvr.org^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -167,7 +167,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adsrvr.org^",
+      "urlFilter": "||advertising.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -190,7 +190,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||advertising.com^",
+      "urlFilter": "||amazon-adsystem.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -213,7 +213,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||amazon-adsystem.com^",
+      "urlFilter": "||criteo.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -236,7 +236,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||criteo.com^",
+      "urlFilter": "||criteo.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -259,7 +259,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||criteo.net^",
+      "urlFilter": "||taboola.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -282,7 +282,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||taboola.com^",
+      "urlFilter": "||outbrain.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -305,7 +305,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||outbrain.com^",
+      "urlFilter": "||pubmatic.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -328,7 +328,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||pubmatic.com^",
+      "urlFilter": "||openx.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -351,7 +351,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||rubiconproject.com^",
+      "urlFilter": "||casalemedia.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -374,7 +374,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||openx.net^",
+      "urlFilter": "||smartadserver.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -397,7 +397,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||casalemedia.com^",
+      "urlFilter": "||moatads.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -420,7 +420,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||smartadserver.com^",
+      "urlFilter": "||media.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -443,7 +443,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||moatads.com^",
+      "urlFilter": "||yieldmo.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -466,7 +466,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||media.net^",
+      "urlFilter": "||sharethrough.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -489,7 +489,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||yieldmo.com^",
+      "urlFilter": "||teads.tv^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -512,7 +512,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||sharethrough.com^",
+      "urlFilter": "||33across.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -535,7 +535,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||teads.tv^",
+      "urlFilter": "||bidswitch.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -558,7 +558,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||33across.com^",
+      "urlFilter": "||contextweb.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -581,7 +581,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||bidswitch.net^",
+      "urlFilter": "||indexww.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -604,7 +604,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||contextweb.com^",
+      "urlFilter": "||adform.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -627,7 +627,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||indexww.com^",
+      "urlFilter": "||serving-sys.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -650,7 +650,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adform.net^",
+      "urlFilter": "||revcontent.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -673,7 +673,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||serving-sys.com^",
+      "urlFilter": "||mgid.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -696,7 +696,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||revcontent.com^",
+      "urlFilter": "||propellerads.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -719,7 +719,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||mgid.com^",
+      "urlFilter": "||popads.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -742,7 +742,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||propellerads.com^",
+      "urlFilter": "||popcash.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -765,7 +765,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||popads.net^",
+      "urlFilter": "||adcash.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -788,7 +788,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||popcash.net^",
+      "urlFilter": "||exoclick.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -811,7 +811,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adcash.com^",
+      "urlFilter": "||juicyads.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -834,7 +834,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||exoclick.com^",
+      "urlFilter": "||zedo.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -857,7 +857,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||juicyads.com^",
+      "urlFilter": "||adroll.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -880,7 +880,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||zedo.com^",
+      "urlFilter": "||ads.yahoo.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -903,7 +903,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adroll.com^",
+      "urlFilter": "||adtech.de^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -926,7 +926,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||ads.yahoo.com^",
+      "urlFilter": "||spotxchange.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -949,7 +949,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adtech.de^",
+      "urlFilter": "||springserve.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -972,7 +972,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||spotxchange.com^",
+      "urlFilter": "||lijit.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -995,7 +995,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||springserve.com^",
+      "urlFilter": "||sovrn.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1018,7 +1018,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||lijit.com^",
+      "urlFilter": "||gumgum.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1041,7 +1041,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||sovrn.com^",
+      "urlFilter": "||undertone.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1064,7 +1064,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||gumgum.com^",
+      "urlFilter": "||adpnut.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1087,7 +1087,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||undertone.com^",
+      "urlFilter": "||mobon.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1110,7 +1110,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adpnut.com^",
+      "urlFilter": "||dable.io^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1133,7 +1133,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||mobon.net^",
+      "urlFilter": "||realclick.co.kr^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1156,7 +1156,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||dable.io^",
+      "urlFilter": "||tenping.kr^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1179,7 +1179,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||realclick.co.kr^",
+      "urlFilter": "||adop.cc^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1202,7 +1202,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||tenping.kr^",
+      "urlFilter": "||ad.daum.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1225,7 +1225,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adop.cc^",
+      "urlFilter": "||display.ad.daum.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1248,7 +1248,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||ad.daum.net^",
+      "urlFilter": "||fastlane.rubiconproject.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1271,7 +1271,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||display.ad.daum.net^",
+      "urlFilter": "||ads.rubiconproject.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -1294,30 +1294,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||adcr.naver.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 58,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||siape.veta.naver.com^",
+      "urlFilter": "||eus.rubiconproject.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",

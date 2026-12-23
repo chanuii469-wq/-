@@ -135,6 +135,66 @@ object DnsPackets {
         return DnsQuery(sb.toString().lowercase(), qtype, pos + 4)
     }
 
+    private const val TYPE_CNAME = 5
+
+    /**
+     * 응답 안의 CNAME(별칭) 대상 이름들.
+     * 추적기가 'metrics.쇼핑몰.com'처럼 그 사이트의 이름으로 위장해도 실제 이름은 여기에 드러난다.
+     */
+    fun cnameTargets(msg: ByteArray): List<String> {
+        if (msg.size < 12) return emptyList()
+        val answers = u16(msg, 6)
+        if (answers == 0) return emptyList()
+        var pos = 12
+        repeat(u16(msg, 4)) { pos = skipName(msg, pos) + 4 }
+        var out: ArrayList<String>? = null
+        repeat(minOf(answers, 32)) {
+            pos = skipName(msg, pos)
+            if (pos + 10 > msg.size) return out.orEmpty()
+            val type = u16(msg, pos)
+            val len = u16(msg, pos + 8)
+            if (type == TYPE_CNAME) {
+                readName(msg, pos + 10)?.let { n -> (out ?: ArrayList<String>(4).also { out = it }).add(n) }
+            }
+            pos += 10 + len
+        }
+        return out.orEmpty()
+    }
+
+    private fun u16(b: ByteArray, off: Int) = ((b[off].toInt() and 0xFF) shl 8) or (b[off + 1].toInt() and 0xFF)
+
+    private fun skipName(msg: ByteArray, start: Int): Int {
+        var pos = start
+        while (pos < msg.size) {
+            val l = msg[pos].toInt() and 0xFF
+            if (l == 0) return pos + 1
+            if (l and 0xC0 == 0xC0) return pos + 2
+            pos += l + 1
+        }
+        return Int.MAX_VALUE / 2
+    }
+
+    /** 압축 포인터까지 따라가며 이름을 읽음. 잘못된 패킷(무한 고리 포함)이면 null */
+    private fun readName(msg: ByteArray, start: Int): String? {
+        val sb = StringBuilder()
+        var pos = start
+        var jumps = 0
+        while (true) {
+            if (pos >= msg.size) return null
+            val l = msg[pos].toInt() and 0xFF
+            if (l == 0) return sb.toString().lowercase()
+            if (l and 0xC0 == 0xC0) {
+                if (pos + 1 >= msg.size || ++jumps > 16) return null
+                pos = ((l and 0x3F) shl 8) or (msg[pos + 1].toInt() and 0xFF)
+                continue
+            }
+            if (pos + 1 + l > msg.size || sb.length > 255) return null
+            if (sb.isNotEmpty()) sb.append('.')
+            for (i in pos + 1..pos + l) sb.append((msg[i].toInt() and 0xFF).toChar())
+            pos += l + 1
+        }
+    }
+
     /** 오류 응답 (예: SERVFAIL). 질문만 담아 바로 돌려줘 앱이 오래 기다리지 않게 함 */
     fun errorResponse(query: ByteArray, q: DnsQuery, rcode: Int): ByteArray {
         val out = query.copyOf(q.questionEnd)

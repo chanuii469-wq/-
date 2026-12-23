@@ -45,6 +45,7 @@ class DnsEngineTest {
         val silent: Boolean = false,
         val wrongQuestion: Boolean = false,
         val nxdomain: Boolean = false,
+        val cname: String? = null,
     ) : AutoCloseable {
         val sock = DatagramSocket(0, InetAddress.getLoopbackAddress())
         val received = AtomicInteger()
@@ -59,7 +60,7 @@ class DnsEngineTest {
                         received.incrementAndGet()
                         if (silent) continue
                         val q = buf.copyOf(p.length)
-                        val resp = if (nxdomain) nxdomainFor(q) else answerFor(q, if (wrongQuestion) "evil.example" else null)
+                        val resp = if (cname != null) cnameAnswerFor(q, cname) else if (nxdomain) nxdomainFor(q) else answerFor(q, if (wrongQuestion) "evil.example" else null)
                         val to = p.socketAddress
                         if (delayMs <= 0) sock.send(DatagramPacket(resp, resp.size, to))
                         else sched.schedule({ runCatching { sock.send(DatagramPacket(resp, resp.size, to)) } }, delayMs, TimeUnit.MILLISECONDS)
@@ -78,6 +79,8 @@ class DnsEngineTest {
         val appRules: Boolean = false,
         val lookupDelayMs: Long = 2,
         val race: List<InetSocketAddress> = emptyList(),
+        val allowed: Set<String> = emptySet(),
+        val exemptApp: Boolean = false,
     ) : DnsEngine.Host {
         val out = LinkedBlockingQueue<ByteArray>()
         val ownerCalls = AtomicInteger()
@@ -85,7 +88,8 @@ class DnsEngineTest {
         override fun writeToTun(packet: ByteArray) { out.add(packet) }
         override fun match(name: String) = if (name in blocked) Blocklist.ADS else 0
         override fun appRulesActive() = appRules
-        override fun isBlocked(mask: Int, owner: AppOwner?) = mask != 0
+        override fun isAllowed(name: String) = name in allowed
+        override fun isBlocked(mask: Int, owner: AppOwner?) = mask != 0 && !(exemptApp && owner != null)
         override fun nxdomain() = false
         override fun logEnabled() = true
         override fun lookupOwner(packet: UdpPacket): AppOwner? {
@@ -318,6 +322,34 @@ class DnsEngineTest {
         assertEquals(7, idOf(hit!!))
     }
 
+    // ---------------------------------------------------------------- 위장한 추적기(CNAME)
+
+    private fun lastIp(m: ByteArray) = m.copyOfRange(m.size - 4, m.size)
+
+    @Test fun trackerHiddenBehindCnameIsBlockedFreshAndCached() {
+        val up = FakeDns(cname = "shop.track.example").also { closeables.add(it) }
+        val h = FakeHost(listOf(up.address), blocked = setOf("shop.track.example"))
+        val e = engine(h)
+        repeat(2) { i -> // 처음(업스트림)과 두 번째(캐시) 모두
+            send(e, 10 + i, "metrics.shop.example", 51000 + i)
+            val r = take(h)!!
+            assertEquals(10 + i, idOf(r.payload))
+            assertArrayEquals(ByteArray(4), lastIp(r.payload))
+        }
+        assertEquals(1, up.received.get())
+    }
+
+    @Test fun cnameCheckRespectsAllowRulesAndPerAppSettings() {
+        val up = FakeDns(cname = "shop.track.example").also { closeables.add(it) }
+        val ip = byteArrayOf(93, 184.toByte(), 216.toByte(), 34)
+        val allowed = FakeHost(listOf(up.address), blocked = setOf("shop.track.example"), allowed = setOf("ok.shop.example"))
+        send(engine(allowed), 1, "ok.shop.example", 51100)
+        assertArrayEquals(ip, lastIp(take(allowed)!!.payload))
+        val perApp = FakeHost(listOf(up.address), blocked = setOf("shop.track.example"), appRules = true, exemptApp = true)
+        val e = engine(perApp)
+        repeat(2) { send(e, 2 + it, "metrics.shop.example", 51200 + it); assertArrayEquals(ip, lastIp(take(perApp)!!.payload)) }
+    }
+
     // ---------------------------------------------------------------- 부하
 
     /** 2만 개 서로 다른 도메인을 업스트림 10ms 지연으로 처리할 때의 CPU·스레드 */
@@ -367,6 +399,16 @@ class DnsEngineTest {
             out.write(0)
             out.write(byteArrayOf((type shr 8).toByte(), type.toByte(), 0, 1))
             return out.toByteArray()
+        }
+
+        /** 질문 → CNAME(target) → A 93.184.216.34 */
+        fun cnameAnswerFor(q: ByteArray, target: String): ByteArray {
+            val end = DnsPackets.question(q)!!.questionEnd
+            val name = ByteArrayOutputStream().apply { target.split('.').forEach { write(it.length); write(it.toByteArray()) }; write(0) }.toByteArray()
+            val r = q.copyOf(end) + byteArrayOf(0xC0.toByte(), 12, 0, 5, 0, 1, 0, 0, 1, 0x2C, 0, name.size.toByte()) + name +
+                byteArrayOf(0xC0.toByte(), (end + 12).toByte(), 0, 1, 0, 1, 0, 0, 1, 0x2C, 0, 4, 93, 184.toByte(), 216.toByte(), 34)
+            r[2] = 0x81.toByte(); r[3] = 0x80.toByte(); r[7] = 2
+            return r
         }
 
         fun nxdomainFor(q: ByteArray): ByteArray {

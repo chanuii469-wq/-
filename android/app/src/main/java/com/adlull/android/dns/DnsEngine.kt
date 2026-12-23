@@ -53,6 +53,8 @@ class DnsEngine(
         fun writeToTun(packet: ByteArray)
         /** 차단 분류 플래그 (0이면 차단 대상 아님) */
         fun match(name: String): Int
+        /** 허용 규칙이 있는 이름인가 (위장 추적기 검사에서 제외) */
+        fun isAllowed(name: String): Boolean = false
         /** 앱별 규칙이 있어서 차단 여부를 정하려면 요청한 앱을 알아야 하는가 */
         fun appRulesActive(): Boolean
         fun isBlocked(mask: Int, owner: AppOwner?): Boolean
@@ -239,6 +241,11 @@ class DnsEngine(
         if (hit != null) {
             if (hit.stale) enqueue(null, q, pkt.payload, scope, now) // 뒤에서 새로 받아 둠
             host.onResolved(0, true)
+            val mask = cnameMask(hit.response)
+            if (mask != 0) {
+                answerCloaked(pkt, q, hit.response, mask, knownOwner)
+                return
+            }
             if (knownOwner != null) {
                 reply(pkt, hit.response)
                 host.record(q.name, q.qtype, false, knownOwner)
@@ -493,10 +500,36 @@ class DnsEngine(
         cache.put(p.q, resp, p.scope, now)
         if (p.waiters.isEmpty()) return
         host.onResolved(now - p.created, false)
+        val mask = cnameMask(resp)
         for (w in p.waiters) {
+            if (mask != 0) {
+                answerCloaked(w.pkt, w.q, DnsCache.withId(resp, w.pkt.payload), mask, w.owner)
+                continue
+            }
             reply(w.pkt, DnsCache.withId(resp, w.pkt.payload))
             host.record(w.q.name, w.q.qtype, false, w.owner)
         }
+    }
+
+    // ------------------------------------------------------------ 위장한 추적기(CNAME)
+
+    /** 응답의 별칭 대상이 차단 목록에 있으면 그 분류 플래그 */
+    private fun cnameMask(resp: ByteArray): Int {
+        var mask = 0
+        for (name in DnsPackets.cnameTargets(resp)) mask = mask or host.match(name)
+        return mask
+    }
+
+    /** 별칭 대상이 차단 목록에 있는 응답을 처리. 앱별 규칙이 있으면 앱을 확인한 뒤 판단 */
+    private fun answerCloaked(pkt: UdpPacket, q: DnsQuery, resp: ByteArray, mask: Int, owner: AppOwner?) {
+        fun answer(o: AppOwner?) {
+            // 이 이름 자체를 사용자가 허용해 두었으면 그대로 통과
+            val block = !host.isAllowed(q.name) && host.isBlocked(mask, o)
+            reply(pkt, if (block) DnsPackets.blockedResponse(pkt.payload, q, host.nxdomain()) else resp)
+            host.record(q.name, q.qtype, block, o)
+        }
+        if (owner == null && host.appRulesActive() && submitOwner { answer(lookup(pkt)) }) return
+        answer(owner)
     }
 
     private fun fail(p: Pending) {

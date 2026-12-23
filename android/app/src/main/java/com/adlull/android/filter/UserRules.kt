@@ -13,7 +13,7 @@ object UserRules {
         val t = raw.trim()
         when {
             t.startsWith(OFF.trim()) -> UserRule(t.removePrefix(OFF.trim()).trim(), false)
-                .takeIf { Blocklist.parseRule(it.rule) != null }
+                .takeIf { Blocklist.parseRule(it.rule) != null || HostPattern.parse(it.rule, Blocklist.USER) != null }
             t.isEmpty() || t.startsWith("!") || t.startsWith("#") -> null
             else -> UserRule(t, true)
         }
@@ -32,6 +32,7 @@ object UserRules {
         v = v.removePrefix("https://").removePrefix("http://").substringBefore('/')
         val rule = if (v.startsWith("||") || v.startsWith("@@") || v.contains(' ')) v
         else (if (allow) "@@||" else "||") + v + "^"
+        if ('*' in rule) return rule.takeIf { HostPattern.parse(it, Blocklist.USER) != null } // ||ads*.example.com^
         val parsed = Blocklist.parseRule(rule) ?: return null
         return (if (parsed.second) "@@||" else "||") + parsed.first + "^"
     }

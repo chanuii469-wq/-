@@ -181,6 +181,7 @@ fun FiltersScreen(modifier: Modifier) {
 fun CategoryBadge(category: Int) {
     val (text, color) = when (category) {
         Blocklist.TRACKERS -> "추적기" to MaterialTheme.colorScheme.tertiary
+        Blocklist.NONE -> "허용" to MaterialTheme.colorScheme.outline
         Blocklist.USER -> "사용자" to MaterialTheme.colorScheme.secondary
         else -> "광고" to MaterialTheme.colorScheme.primary
     }

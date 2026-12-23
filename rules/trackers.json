@@ -29,7 +29,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||googletagmanager.com^",
+      "urlFilter": "||quantserve.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -52,7 +52,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||scorecardresearch.com^",
+      "urlFilter": "||hotjar.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -75,7 +75,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||quantserve.com^",
+      "urlFilter": "||segment.io^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -98,7 +98,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||hotjar.com^",
+      "urlFilter": "||fullstory.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -121,7 +121,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||mixpanel.com^",
+      "urlFilter": "||crazyegg.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -144,7 +144,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||segment.io^",
+      "urlFilter": "||mouseflow.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -167,7 +167,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||fullstory.com^",
+      "urlFilter": "||chartbeat.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -190,7 +190,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||crazyegg.com^",
+      "urlFilter": "||nr-data.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -213,7 +213,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||mouseflow.com^",
+      "urlFilter": "||bluekai.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -236,7 +236,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||chartbeat.com^",
+      "urlFilter": "||krxd.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -259,7 +259,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||newrelic.com^",
+      "urlFilter": "||demdex.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -282,7 +282,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||nr-data.net^",
+      "urlFilter": "||everesttech.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -305,7 +305,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||bluekai.com^",
+      "urlFilter": "||agkn.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -328,7 +328,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||krxd.net^",
+      "urlFilter": "||rlcdn.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -351,7 +351,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||demdex.net^",
+      "urlFilter": "||tapad.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -374,7 +374,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||omtrdc.net^",
+      "urlFilter": "||exelator.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -397,7 +397,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||everesttech.net^",
+      "urlFilter": "||mathtag.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -420,7 +420,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||agkn.com^",
+      "urlFilter": "||addthis.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -443,7 +443,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||rlcdn.com^",
+      "urlFilter": "||connect.facebook.net^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -466,7 +466,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||tapad.com^",
+      "urlFilter": "||ads-twitter.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -489,7 +489,7 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||exelator.com^",
+      "urlFilter": "||bat.bing.com^",
       "domainType": "thirdParty",
       "resourceTypes": [
         "script",
@@ -512,144 +512,6 @@
       "type": "block"
     },
     "condition": {
-      "urlFilter": "||mathtag.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10024,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||addthis.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10025,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||connect.facebook.net^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10026,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||analytics.twitter.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10027,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||ads-twitter.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10028,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||bat.bing.com^",
-      "domainType": "thirdParty",
-      "resourceTypes": [
-        "script",
-        "image",
-        "sub_frame",
-        "xmlhttprequest",
-        "media",
-        "font",
-        "stylesheet",
-        "ping",
-        "websocket",
-        "other"
-      ]
-    }
-  },
-  {
-    "id": 10029,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
       "urlFilter": "||clarity.ms^",
       "domainType": "thirdParty",
       "resourceTypes": [
@@ -667,7 +529,7 @@
     }
   },
   {
-    "id": 10030,
+    "id": 10024,
     "priority": 1,
     "action": {
       "type": "block"

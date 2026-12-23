@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.adlull.android.AdlullApp
 import com.adlull.android.AppRule
 import com.adlull.android.AppRules
 import com.adlull.android.Diagnostics
@@ -28,7 +29,13 @@ import com.adlull.android.dns.DnsCache
 import com.adlull.android.dns.DnsEngine
 import com.adlull.android.dns.UdpPacket
 import com.adlull.android.filter.Blocklist
+import com.adlull.android.filter.FilterManager
 import com.adlull.android.ui.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.InetAddress
@@ -59,6 +66,7 @@ class AdBlockVpnService : VpnService() {
         /** VPN을 다시 연결해도 DNS 캐시는 유지 */
         private val sharedCache = DnsCache()
         private const val SAVE_INTERVAL_MS = 10 * 60 * 1000L
+        private const val LIST_WAIT_MS = 8_000L
 
         private fun send(ctx: Context, action: String) {
             val i = Intent(ctx, AdBlockVpnService::class.java).setAction(action)
@@ -89,6 +97,7 @@ class AdBlockVpnService : VpnService() {
     private inner class EngineHost : DnsEngine.Host {
         override fun writeToTun(packet: ByteArray) = write(packet)
         override fun match(name: String) = Stats.blocklist.match(name)
+        override fun isAllowed(name: String) = Stats.blocklist.isAllowed(name)
         override fun appRulesActive() = AppRules.rules.value.isNotEmpty()
         override fun isBlocked(mask: Int, owner: AppOwner?): Boolean {
             val rule = owner?.pkg?.let { AppRules[it] } ?: AppRule()
@@ -153,9 +162,24 @@ class AdBlockVpnService : VpnService() {
 
     // ------------------------------------------------------------
 
+    private var starting: Job? = null
+
+    /** 차단 목록을 읽기 전에 켜면 그 사이 광고가 새므로, 목록이 준비되면 연결 (그동안은 원래 DNS를 그대로 씀) */
     private fun startVpn() {
-        if (tun != null) return
+        if (tun != null || starting?.isActive == true) return
         startForegroundCompat()
+        if (FilterManager.ready.value) {
+            connect()
+            return
+        }
+        starting = AdlullApp.appScope.launch(Dispatchers.Main) {
+            withTimeoutOrNull(LIST_WAIT_MS) { FilterManager.ready.first { it } }
+            connect()
+        }
+    }
+
+    private fun connect() {
+        if (tun != null) return
         val builder = Builder()
             .setSession(getString(R.string.app_name))
             .addAddress(VPN_ADDRESS, 32)
@@ -199,6 +223,8 @@ class AdBlockVpnService : VpnService() {
     }
 
     private fun stopVpn() {
+        starting?.cancel()
+        starting = null
         if (tun != null) saveCacheAsync()
         reader?.interrupt()
         reader = null

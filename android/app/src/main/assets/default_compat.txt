@@ -1,0 +1,12 @@
+! Adlull 호환성 예외
+! 막으면 페이지가 몇 초씩 비어 있거나 멈추는 도메인. 어떤 목록이 막더라도 허용한다.
+! (직접 추가한 사용자 차단 규칙이 있으면 그쪽이 우선)
+! 구글 태그 관리자·광고 태그 로더: 이걸 기다리는 사이트가 많음. 광고 자체는 다른 도메인에서 차단됨
+@@||www.googletagmanager.com^
+@@||googletagmanager.com^
+@@||www.googletagservices.com^
+! 어도비 타깃: 응답이 올 때까지 페이지를 최대 3초 숨기는 사이트가 있음
+@@||tt.omtrdc.net^
+! 개인정보 동의창 관리자: 막으면 동의창이 안 떠 사이트가 멈출 수 있음
+@@||cmp.inmobi.com^
+@@||cmp.quantcast.com^
