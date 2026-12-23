@@ -96,6 +96,11 @@ object Prefs {
         get() = sp.getString("subscriptions", null)
         set(v) = sp.edit().putString("subscriptions", v).apply()
 
+    /** VPN을 연결할 때마다 뒤집음. 앱이 다시 시작돼도 직전 연결과 달라야 해서 저장해 둠 */
+    var connectionFlip: Boolean
+        get() = statsSp.getBoolean("connection_flip", false)
+        set(v) = statsSp.edit().putBoolean("connection_flip", v).apply()
+
     val totalQueries: Long get() = statsSp.getLong("total_queries", 0)
     val totalBlocked: Long get() = statsSp.getLong("total_blocked", 0)
 

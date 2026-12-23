@@ -71,7 +71,7 @@ class AdBlockVpnService : VpnService() {
 
         /**
          * 설정이 바뀌어 다시 연결해야 할 때. 연달아 바꾸면 마지막 변경 뒤 한 번만 하고, 그 화면을 떠나도 반영된다.
-         * 다시 연결하면 안드로이드와 브라우저가 담아 둔 이전 DNS 답도 함께 지워져, 바뀐 설정이 바로 적용된다.
+         * 다시 연결하면 안드로이드가 담아 둔 이전 DNS 답도 버려져, 바뀐 설정이 바로 적용된다.
          */
         @Synchronized
         fun restartSoon(ctx: Context) {
@@ -112,7 +112,8 @@ class AdBlockVpnService : VpnService() {
         engine.start()
         java.io.File(filesDir, "dns-cache.bin").delete() // 예전 버전이 저장하던 DNS 캐시
         Diagnostics.poolInfo = {
-            "대기 중 질의 ${engine.pendingCount()}개 · 앱 조회 ${engine.ownerLookups}회 · SERVFAIL ${engine.servfails}회"
+            val lookup = engine.lookupNanos.let { if (it == Long.MAX_VALUE) "" else "(%.1fms)".format(it / 1e6) }
+            "대기 중 질의 ${engine.pendingCount()}개 · 앱 조회 ${engine.ownerLookups}회$lookup · SERVFAIL ${engine.servfails}회"
         }
     }
 
@@ -158,8 +159,13 @@ class AdBlockVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
-                stopVpn()
-                startVpn()
+                startForegroundCompat()
+                if (tun != null) {
+                    connect()
+                } else if (starting?.isActive != true) { // 그 사이 사용자가 끔 (켜는 중이면 곧 새 설정으로 연결됨)
+                    shutDown()
+                    return START_NOT_STICKY
+                }
             }
             // ACTION_START, 또는 시스템의 '상시 VPN'이 시작한 경우
             else -> {
@@ -211,8 +217,11 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
+    /**
+     * VPN 연결. 이미 연결돼 있으면 새 연결을 먼저 만든 뒤 이전 것을 닫는다.
+     * 먼저 닫고 다시 만들면 두 작업이 겹쳐 DNS로 가는 경로가 사라지고, 인터넷이 안 될 때가 있다.
+     */
     private fun connect() {
-        if (tun != null) return
         val builder = Builder()
             .setSession(getString(R.string.app_name))
             .addAddress(VPN_ADDRESS, 32)
@@ -223,16 +232,21 @@ class AdBlockVpnService : VpnService() {
             // IPv6는 터널로 받지 않고 원래 네트워크로 그대로 나가도록 허용한다.
             .allowFamily(OsConstants.AF_INET6)
             .allowFamily(OsConstants.AF_INET)
-            // 이 설정이 없으면 안드로이드가 VPN을 켜고 끌 때마다 모든 앱의 연결을 끊고,
-            // 특정 망을 직접 골라 쓰는 앱(통신사 본인 인증, 화면 전송, 기기 연결 앱 등)을 막는다. DNS만 다루므로 필요 없음.
-            .allowBypass()
+            // allowBypass()는 넣지 말 것: VPN을 끄거나 다시 연결할 때 다른 앱의 연결이 끊기지 않고 멈춰 버려,
+            // 앱이 시간 초과까지 기다린다(에뮬레이터에서 확인). 없으면 바로 끊겨서 앱이 곧바로 다시 연결한다.
             .setMtu(1500)
             .setBlocking(true)
             .setConfigureIntent(mainIntent())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
 
-        // 이 앱 자신(필터 다운로드, DoH)과 사용자가 제외한 앱은 VPN을 거치지 않음
-        (Prefs.excludedApps + packageName).forEach {
+        // 이 앱 자신(필터 다운로드, DoH)과 사용자가 제외한 앱은 VPN을 거치지 않음.
+        // 제외 목록이 직전 연결과 똑같으면 안드로이드가 새로 만들지 않고 직전 네트워크를 이어 쓰는데, 그러면
+        // 담아 둔 DNS 답이 남고, 껐다 바로 켰을 때는 DNS로 가는 경로가 빠져 인터넷이 막히기도 한다.
+        // 이 앱을 번갈아 한 번 더 넣어(효과는 같음) 늘 새 네트워크로 연결한다.
+        val twice = !Prefs.connectionFlip
+        Prefs.connectionFlip = twice
+        val self = if (twice) listOf(packageName, packageName) else listOf(packageName)
+        (self + (Prefs.excludedApps - packageName)).forEach { // 목록끼리 더해야 중복이 남음
             try { builder.addDisallowedApplication(it) } catch (_: PackageManager.NameNotFoundException) {}
         }
 
@@ -243,27 +257,34 @@ class AdBlockVpnService : VpnService() {
             null
         }
         if (pfd == null) { // VPN 권한 없음
-            Stats.running.value = false
-            stopSelf()
+            shutDown()
             return
         }
+        val oldTun = tun
+        val oldReader = reader
         tun = pfd
-        connectedAt = SystemClock.elapsedRealtime()
         out = FileOutputStream(pfd.fileDescriptor)
+        connectedAt = SystemClock.elapsedRealtime()
+        reader = Thread({ readLoop(pfd) }, "vpn-reader").also { it.start() }
+        close(oldTun, oldReader)
         Stats.running.value = true
         Prefs.wasRunning = true
-        reader = Thread({ readLoop(pfd) }, "vpn-reader").also { it.start() }
         Diagnostics.vpnStarts++
+    }
+
+    private fun close(tunnel: ParcelFileDescriptor?, reader: Thread?) {
+        reader?.interrupt()
+        runCatching { tunnel?.close() }
     }
 
     private fun stopVpn() {
         starting?.cancel()
         starting = null
-        reader?.interrupt()
-        reader = null
-        runCatching { tun?.close() }
+        val oldTun = tun
         tun = null
         out = null
+        close(oldTun, reader)
+        reader = null
         Stats.running.value = false
         Stats.save()
     }
@@ -310,8 +331,7 @@ class AdBlockVpnService : VpnService() {
         if (reconnects++ < MAX_RECONNECTS) {
             Log.w(TAG, "tunnel ended, reconnecting")
             Diagnostics.autoReconnects++
-            stopVpn()
-            startVpn()
+            connect()
         } else {
             Log.e(TAG, "tunnel keeps ending, turning off")
             shutDown()

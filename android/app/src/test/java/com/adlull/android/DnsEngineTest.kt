@@ -17,6 +17,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -86,11 +87,18 @@ class DnsEngineTest {
         val race: List<InetSocketAddress> = emptyList(),
         val allowed: Set<String> = emptySet(),
         val exemptApp: Boolean = false,
+        /** 답을 받은 앱은 바로 소켓을 닫아, 그 뒤에는 조회되지 않음 */
+        val closesAfterReply: Boolean = false,
     ) : DnsEngine.Host {
         val out = LinkedBlockingQueue<ByteArray>()
+        val recorded = LinkedBlockingQueue<Pair<String, AppOwner?>>()
+        private val closedPorts = ConcurrentHashMap.newKeySet<Int>()
         val ownerCalls = AtomicInteger()
         val failures = AtomicInteger()
-        override fun writeToTun(packet: ByteArray) { out.add(packet) }
+        override fun writeToTun(packet: ByteArray) {
+            IpPackets.parseUdp(packet, packet.size)?.let { closedPorts.add(it.dstPort) }
+            out.add(packet)
+        }
         override fun match(name: String) = if (name in blocked) Blocklist.ADS else 0
         override fun appRulesActive() = appRules
         override fun isAllowed(name: String) = name in allowed
@@ -99,9 +107,9 @@ class DnsEngineTest {
         override fun lookupOwner(packet: UdpPacket): AppOwner? {
             ownerCalls.incrementAndGet()
             Thread.sleep(lookupDelayMs) // 시스템 호출 비용 흉내
-            return AppOwner("some.app", "앱")
+            return if (closesAfterReply && packet.srcPort in closedPorts) null else AppOwner("some.app", "앱")
         }
-        override fun record(name: String, qtype: Int, blocked: Boolean, owner: AppOwner?) {}
+        override fun record(name: String, qtype: Int, blocked: Boolean, owner: AppOwner?) { recorded.add(name to owner) }
         override fun servers() = upstreams
         override fun raceServers() = race
         override fun cacheScope() = "test"
@@ -112,8 +120,8 @@ class DnsEngineTest {
     private fun fakeDns(delayMs: Long = 0, silent: Boolean = false, wrongQuestion: Boolean = false, nxdomain: Boolean = false) =
         FakeDns(delayMs, silent, wrongQuestion, nxdomain).also { closeables.add(it) }
 
-    private fun engine(host: FakeHost, deadlineMs: Long = 3000) =
-        DnsEngine(host, deadlineMs = deadlineMs).also { it.start(); engines.add(it) }
+    private fun engine(host: FakeHost, deadlineMs: Long = 3000, fastLookupMs: Long = 2) =
+        DnsEngine(host, deadlineMs = deadlineMs, fastLookupMs = fastLookupMs).also { it.start(); engines.add(it) }
 
     private fun send(e: DnsEngine, id: Int, name: String, port: Int, type: Int = 1) {
         val pkt = IpPackets.buildUdp(clientIp, dnsIp, port, 53, query(id, name, type))
@@ -276,6 +284,27 @@ class DnsEngineTest {
         val cachedMs = (System.nanoTime() - t0) / 1_000_000
         assertTrue("blocked ${blockedMs}ms", blockedMs < 50)
         assertTrue("cached ${cachedMs}ms", cachedMs < 50)
+        Thread.sleep(400)
+        t0 = System.nanoTime()
+        send(e, 4, "ads.example", 49003) // 조회가 느린 줄 알게 된 뒤에도 기다리지 않음
+        assertNotNull(take(h))
+        val laterMs = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("blocked later ${laterMs}ms", laterMs < 50)
+    }
+
+    @Test fun blockedEntriesKeepTheAppName() {
+        val names = (0..9).map { "ad$it.example" }
+        val h = FakeHost(listOf(fakeDns().address), blocked = names.toSet(), lookupDelayMs = 1, closesAfterReply = true)
+        val e = engine(h, fastLookupMs = 1000)
+        send(e, 0, names[0], 52000) // 첫 조회로 이 기기의 조회가 빠른 줄 알게 됨
+        assertNotNull(take(h))
+        assertNotNull(h.recorded.poll(2, TimeUnit.SECONDS))
+        for (i in 1..9) send(e, i, names[i], 52000 + i)
+        repeat(9) { assertNotNull(take(h)) }
+        repeat(9) {
+            val (name, owner) = h.recorded.poll(2, TimeUnit.SECONDS)!!
+            assertNotNull("$name: 앱 이름이 빠짐", owner)
+        }
     }
 
     // ---------------------------------------------------------------- 자동 모드(경쟁)

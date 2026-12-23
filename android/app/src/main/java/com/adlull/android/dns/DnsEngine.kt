@@ -34,7 +34,8 @@ data class AppOwner(val pkg: String?, val label: String, val pkgs: List<String> 
  *  - 터널 읽기 스레드(호출자): 패킷 해석 → 차단·캐시 응답은 그 자리에서 바로 돌려줌
  *  - I/O 스레드 1개: 미리 열어 둔 논블로킹 소켓 8개로 업스트림 응답을 받고,
  *    응답이 늦으면 다른 서버로 다시 보내고(헤징), 시간이 지나면 실패 처리
- *  - 앱 조회 스레드 1개: '어느 앱이 요청했는지' 시스템 조회 (초당 횟수 제한)
+ *  - 앱 조회 스레드 1개: '어느 앱이 요청했는지' 시스템 조회 (초당 횟수 제한).
+ *    앱별 규칙이 있거나 조회가 아주 빠른 기기에서는 차단 응답을 조회 뒤에 여기서 보냄
  *  - DoH·TCP 처리 스레드: 켜져 있거나 필요할 때만, 최대 8개
  *
  * 업스트림이 응답하지 않으면 조용히 버리지 않고 정해진 시간 안에 SERVFAIL로 답한다.
@@ -46,6 +47,7 @@ class DnsEngine(
     private val minHedgeMs: Long = 100,
     private val maxHedgeMs: Long = 800,
     ownerLookupsPerSecond: Int = 20,
+    private val fastLookupMs: Long = 2,
     val cache: DnsCache = DnsCache(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -131,7 +133,7 @@ class DnsEngine(
     private var plannedWake = Long.MAX_VALUE
 
     private val ownerExec = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(16), daemon("dns-owner"),
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(16), daemon("dns-owner", host::onEngineThread),
     )
     private val slowExec = ThreadPoolExecutor(
         0, 8, 30L, TimeUnit.SECONDS, SynchronousQueue(), daemon("dns-slow"),
@@ -143,6 +145,9 @@ class DnsEngine(
     private val tokenRate = ownerLookupsPerSecond.toDouble()
     private var tokens = tokenRate
     private var tokensAt = 0L
+
+    /** 최근 앱 조회에 걸린 시간 */
+    @Volatile var lookupNanos = Long.MAX_VALUE; private set
 
     // 진단용
     @Volatile var ownerLookups = 0L; private set
@@ -230,7 +235,7 @@ class DnsEngine(
             reply(pkt, blocked, perApp = true)
             host.record(q.name, q.qtype, true, owner)
         } else {
-            replyNowRecordLater(pkt, q, blocked, true, now)
+            replyAndRecord(pkt, q, blocked, true, now)
         }
     }
 
@@ -243,13 +248,18 @@ class DnsEngine(
     }
 
     /**
-     * 응답은 즉시 보내고, 통계용 앱 조회는 동시에 따로 진행 (응답을 절대 기다리게 하지 않음).
-     * 조회를 응답보다 먼저 시작해 두어 대부분 앱을 찾을 수 있음.
+     * 캐시·차단 응답. 기록에 남길 앱을 조회하느라 응답이 늦어지지 않게 응답은 즉시 보내고 조회는 따로 한다.
+     * 단, 답을 받으면 바로 소켓이 닫혀 어느 앱이었는지 알 수 없게 되므로,
+     * 조회가 아주 빠를 때는 차단 응답만 조회 바로 뒤에 보내 '어느 앱의 광고를 막았는지'가 빠지지 않게 한다.
      */
-    private fun replyNowRecordLater(pkt: UdpPacket, q: DnsQuery, response: ByteArray, blocked: Boolean, now: Long) {
-        val submitted = host.logEnabled() && takeToken(now) &&
-            submitOwner { host.record(q.name, q.qtype, blocked, lookup(pkt)) }
-        reply(pkt, response)
+    private fun replyAndRecord(pkt: UdpPacket, q: DnsQuery, response: ByteArray, blocked: Boolean, now: Long) {
+        val lookupFirst = blocked && lookupNanos < fastLookupMs * 1_000_000
+        val submitted = host.logEnabled() && takeToken(now) && submitOwner {
+            val owner = lookup(pkt)
+            if (lookupFirst) reply(pkt, response)
+            host.record(q.name, q.qtype, blocked, owner)
+        }
+        if (!submitted || !lookupFirst) reply(pkt, response)
         if (!submitted) host.record(q.name, q.qtype, blocked, null)
     }
 
@@ -268,7 +278,7 @@ class DnsEngine(
                 reply(pkt, hit.response, perApp)
                 host.record(q.name, q.qtype, false, knownOwner)
             } else {
-                replyNowRecordLater(pkt, q, hit.response, false, now)
+                replyAndRecord(pkt, q, hit.response, false, now)
             }
             return
         }
@@ -733,7 +743,8 @@ class DnsEngine(
 
     private fun lookup(pkt: UdpPacket): AppOwner? {
         ownerLookups++
-        return try { host.lookupOwner(pkt) } catch (e: Exception) { null }
+        val start = System.nanoTime()
+        return try { host.lookupOwner(pkt) } catch (e: Exception) { null } finally { lookupNanos = System.nanoTime() - start }
     }
 
     private fun submitOwner(task: () -> Unit): Boolean = try {
@@ -779,7 +790,8 @@ class DnsEngine(
         /** 할 일이 없을 때도 이 간격으로만 깨어남 (안전장치) */
         private const val IDLE_TIMEOUT_MS = 30_000L
 
-        private fun daemon(name: String) = ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } }
+        private fun daemon(name: String, onStart: () -> Unit = {}) =
+            ThreadFactory { r -> Thread({ onStart(); r.run() }, name).apply { isDaemon = true } }
 
         /**
          * ::ffff:1.2.3.4 형태(IPv4 매핑 주소)만 1.2.3.4로 바꿔 비교가 정확하도록 함.
