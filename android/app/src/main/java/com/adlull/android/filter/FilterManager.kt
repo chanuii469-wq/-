@@ -18,6 +18,7 @@ import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -83,6 +84,8 @@ object FilterManager {
 
     private lateinit var appCtx: Context
     private val mutex = Mutex()
+    /** 자동 업데이트와 사용자의 업데이트가 겹쳐 같은 임시 파일에 섞어 쓰지 않도록 한 번에 하나씩 받음 */
+    private val downloading = Mutex()
 
     private val _subs = MutableStateFlow<List<FilterSub>>(emptyList())
     val subs: StateFlow<List<FilterSub>> = _subs
@@ -109,7 +112,10 @@ object FilterManager {
     private fun dir() = File(appCtx.filesDir, "filters").apply { mkdirs() }
     private fun fileFor(s: FilterSub) = File(dir(), "${s.id}.txt")
 
-    fun needsInitialDownload() = _subs.value.any { it.enabled && it.remote && !fileFor(it).exists() }
+    /** 내려받아 둔 목록이 있는지 (비어 있으면 없는 것으로 보고 다시 받음) */
+    private fun hasFile(s: FilterSub) = fileFor(s).length() > 0
+
+    fun needsInitialDownload() = _subs.value.any { it.enabled && it.remote && !hasFile(it) }
 
     // ---------- 구독 목록 저장/불러오기 ----------
     private fun loadSubs(): List<FilterSub> {
@@ -149,45 +155,46 @@ object FilterManager {
         }).toString()
     }
 
+    /** 자동 업데이트 중에 화면에서 바꿔도 서로의 변경을 덮어쓰지 않게 함 */
+    @Synchronized
+    private fun edit(f: (List<FilterSub>) -> List<FilterSub>) = saveSubs(f(_subs.value))
+
     private fun update(id: String, f: (FilterSub) -> FilterSub) =
-        saveSubs(_subs.value.map { if (it.id == id) f(it) else it })
+        edit { list -> list.map { if (it.id == id) f(it) else it } }
 
     // ---------- 사용자 조작 ----------
-    suspend fun setEnabled(id: String, enabled: Boolean) {
+    /** @return 목록을 받지 못했으면 false (켜 둔 채로 두고 다음 업데이트 때 다시 받음) */
+    suspend fun setEnabled(id: String, enabled: Boolean): Boolean {
         update(id) { it.copy(enabled = enabled) }
-        val sub = _subs.value.first { it.id == id }
-        busy {
-            if (enabled && sub.remote && !fileFor(sub).exists()) download(sub)
+        val sub = _subs.value.firstOrNull { it.id == id } ?: return true
+        return busy {
+            val ok = !enabled || !sub.remote || hasFile(sub) || download(sub)
             rebuild()
+            ok
         }
     }
 
-    suspend fun addCustom(name: String, url: String, category: Int = Blocklist.ADS) {
+    /** @return 목록을 받지 못했으면 false */
+    suspend fun addCustom(name: String, url: String, category: Int = Blocklist.ADS): Boolean {
         val id = "custom_" + System.currentTimeMillis()
-        saveSubs(_subs.value + FilterSub(id, name.ifBlank { url }, url, "사용자 추가 목록", category = category, custom = true))
-        busy {
-            download(_subs.value.first { it.id == id })
+        val sub = FilterSub(id, name.ifBlank { url }, url, "사용자 추가 목록", category = category, custom = true)
+        edit { it + sub }
+        return busy {
+            val ok = download(sub)
             rebuild()
+            ok
         }
     }
 
     suspend fun remove(id: String) {
         _subs.value.firstOrNull { it.id == id }?.let { fileFor(it).delete() }
-        saveSubs(_subs.value.filterNot { it.id == id })
-        rebuild()
+        edit { list -> list.filterNot { it.id == id } }
+        busy { rebuild() }
     }
 
     suspend fun setUserRules(text: String) {
         Prefs.userRules = text
         rebuild()
-    }
-
-    /** 도메인 차단/허용 규칙 추가. 같은 도메인의 기존 규칙은 대체한다. */
-    suspend fun addUserRule(domain: String, allow: Boolean) {
-        val rule = UserRules.normalize(domain, allow) ?: return
-        val d = Blocklist.parseRule(rule)!!.first
-        val rules = UserRules.parse(Prefs.userRules).filterNot { it.domain == d }
-        setUserRules(UserRules.format(rules + UserRule(rule, true)))
     }
 
     suspend fun setUserRuleList(rules: List<UserRule>) = setUserRules(UserRules.format(rules))
@@ -205,17 +212,28 @@ object FilterManager {
     }
 
     private suspend fun <T> busy(block: suspend () -> T): T {
-        _busy.value = true
+        countBusy(1)
         try {
             return block()
         } finally {
-            _busy.value = false
+            countBusy(-1)
         }
     }
 
-    private suspend fun download(s: FilterSub): Boolean = withContext(Dispatchers.IO) {
+    private var busyCount = 0
+
+    /** 작업이 겹칠 수 있으므로(자동 업데이트 중에 필터를 켜는 등) 모두 끝나야 false */
+    @Synchronized
+    private fun countBusy(delta: Int) {
+        busyCount += delta
+        _busy.value = busyCount > 0
+    }
+
+    private suspend fun download(s: FilterSub): Boolean = downloading.withLock { withContext(Dispatchers.IO) { fetch(s) } }
+
+    private fun fetch(s: FilterSub): Boolean {
         val tmp = File(dir(), "${s.id}.tmp")
-        try {
+        return try {
             var url = URL(s.url)
             var conn: HttpURLConnection
             var redirects = 0
@@ -225,13 +243,13 @@ object FilterManager {
                     readTimeout = 60_000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Adlull/1.0 (Android)")
-                    if (s.etag.isNotEmpty() && fileFor(s).exists()) setRequestProperty("If-None-Match", s.etag)
+                    if (s.etag.isNotEmpty() && hasFile(s)) setRequestProperty("If-None-Match", s.etag)
                 }
                 val code = conn.responseCode
                 if (code == HttpURLConnection.HTTP_NOT_MODIFIED) { // 지난번 받은 것 그대로
                     conn.disconnect()
                     update(s.id) { it.copy(lastUpdated = System.currentTimeMillis()) }
-                    return@withContext true
+                    return true
                 }
                 if (code in 300..399 && redirects++ < 5) {
                     url = URL(url, conn.getHeaderField("Location"))
@@ -242,7 +260,7 @@ object FilterManager {
                 break
             }
             conn.inputStream.use { input ->
-                tmp.outputStream().use { out ->
+                FileOutputStream(tmp).use { out ->
                     val buf = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
@@ -252,6 +270,7 @@ object FilterManager {
                         if (total > MAX_BYTES) throw IllegalStateException("too large")
                         out.write(buf, 0, n)
                     }
+                    out.fd.sync() // 저장 도중 전원이 꺼져도 깨진 파일로 바뀌지 않게 함
                 }
             }
             val etag = conn.getHeaderField("ETag").orEmpty()
@@ -321,9 +340,12 @@ object FilterManager {
             val list = cached ?: compile().also { bl ->
                 runCatching {
                     val tmp = File(appCtx.filesDir, "compiled.tmp")
-                    DataOutputStream(BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use { out ->
+                    FileOutputStream(tmp).use { file ->
+                        val out = DataOutputStream(BufferedOutputStream(file, 1 shl 16))
                         out.writeUTF(sig)
                         bl.writeTo(out)
+                        out.flush()
+                        file.fd.sync()
                     }
                     tmp.renameTo(cacheFile())
                 }

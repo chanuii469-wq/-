@@ -24,8 +24,8 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** DNS를 요청한 앱 */
-data class AppOwner(val pkg: String?, val label: String)
+/** DNS를 요청한 앱. 여러 패키지가 UID 하나를 함께 쓰기도 해서(구글 플레이 서비스 등) 모두 담아 둠 */
+data class AppOwner(val pkg: String?, val label: String, val pkgs: List<String> = listOfNotNull(pkg))
 
 /**
  * DNS 처리 엔진. 안드로이드에 의존하지 않아 PC에서도 그대로 테스트할 수 있다.
@@ -78,7 +78,8 @@ class DnsEngine(
         fun onFailure() {}
     }
 
-    private class Waiter(val pkt: UdpPacket, val q: DnsQuery) {
+    /** perApp: 앱마다 답이 달라지는 이름 (앱별 규칙이 있고 차단 목록에 걸린 이름) */
+    private class Waiter(val pkt: UdpPacket, val q: DnsQuery, val perApp: Boolean) {
         @Volatile var owner: AppOwner? = null
     }
 
@@ -211,26 +212,34 @@ class DnsEngine(
         val q = DnsPackets.parse(pkt.payload) ?: return
         val now = clock()
         val mask = host.match(q.name)
-        if (mask != 0) {
+        when {
+            mask == 0 -> resolve(pkt, q, null, now)
             // 앱별 규칙이 있을 때만 앱을 알아낸 뒤 판단. 그 외에는 기다리지 않고 바로 응답
-            if (host.appRulesActive() && submitOwner { decide(pkt, q, mask, lookup(pkt), clock(), true) }) return
-            decide(pkt, q, mask, null, now, false)
-            return
+            host.appRulesActive() -> withOwner(pkt) { decide(pkt, q, mask, it, clock(), perApp = true) }
+            else -> decide(pkt, q, mask, null, now, perApp = false)
         }
-        resolve(pkt, q, null, now)
     }
 
-    private fun decide(pkt: UdpPacket, q: DnsQuery, mask: Int, owner: AppOwner?, now: Long, ownerKnown: Boolean) {
-        if (host.isBlocked(mask, owner)) {
-            if (ownerKnown) {
-                reply(pkt, DnsPackets.blockedResponse(pkt.payload, q))
-                host.record(q.name, q.qtype, true, owner)
-            } else {
-                replyNowRecordLater(pkt, q, DnsPackets.blockedResponse(pkt.payload, q), true, now)
-            }
-        } else {
-            resolve(pkt, q, owner, now)
+    private fun decide(pkt: UdpPacket, q: DnsQuery, mask: Int, owner: AppOwner?, now: Long, perApp: Boolean) {
+        if (!host.isBlocked(mask, owner)) {
+            resolve(pkt, q, owner, now, perApp)
+            return
         }
+        val blocked = DnsPackets.blockedResponse(pkt.payload, q)
+        if (perApp) {
+            reply(pkt, blocked, perApp = true)
+            host.record(q.name, q.qtype, true, owner)
+        } else {
+            replyNowRecordLater(pkt, q, blocked, true, now)
+        }
+    }
+
+    /**
+     * 앱을 알아낸 뒤 이어서 처리. 조회가 밀려 있으면 미루지 않고 이 스레드에서 바로 조회한다.
+     * (앱을 모른 채 판단하면, 차단을 꺼 둔 앱이 켜지면서 요청을 쏟아낼 때 대부분 막혀 버림)
+     */
+    private fun withOwner(pkt: UdpPacket, then: (AppOwner?) -> Unit) {
+        if (!submitOwner { then(lookup(pkt)) }) then(lookup(pkt))
     }
 
     /**
@@ -244,7 +253,7 @@ class DnsEngine(
         if (!submitted) host.record(q.name, q.qtype, blocked, null)
     }
 
-    private fun resolve(pkt: UdpPacket, q: DnsQuery, knownOwner: AppOwner?, now: Long) {
+    private fun resolve(pkt: UdpPacket, q: DnsQuery, knownOwner: AppOwner?, now: Long, perApp: Boolean = false) {
         val scope = host.cacheScope()
         val hit = cache.lookup(pkt.payload, q, scope, now)
         if (hit != null) {
@@ -255,15 +264,15 @@ class DnsEngine(
                 answerCloaked(pkt, q, hit.response, mask, knownOwner)
                 return
             }
-            if (knownOwner != null) {
-                reply(pkt, hit.response)
+            if (knownOwner != null || perApp) {
+                reply(pkt, hit.response, perApp)
                 host.record(q.name, q.qtype, false, knownOwner)
             } else {
                 replyNowRecordLater(pkt, q, hit.response, false, now)
             }
             return
         }
-        val w = Waiter(pkt, q).also { it.owner = knownOwner }
+        val w = Waiter(pkt, q, perApp).also { it.owner = knownOwner }
         if (!enqueue(w, q, pkt.payload, scope, now)) {
             servfails++
             reply(pkt, DnsPackets.errorResponse(pkt.payload, q, DnsPackets.RCODE_SERVFAIL))
@@ -582,7 +591,7 @@ class DnsEngine(
                 answerCloaked(w.pkt, w.q, DnsCache.withId(resp, w.pkt.payload), mask, w.owner)
                 continue
             }
-            reply(w.pkt, DnsCache.withId(resp, w.pkt.payload))
+            reply(w.pkt, DnsCache.withId(resp, w.pkt.payload), w.perApp)
             host.record(w.q.name, w.q.qtype, false, w.owner)
         }
     }
@@ -598,14 +607,14 @@ class DnsEngine(
 
     /** 별칭 대상이 차단 목록에 있는 응답을 처리. 앱별 규칙이 있으면 앱을 확인한 뒤 판단 */
     private fun answerCloaked(pkt: UdpPacket, q: DnsQuery, resp: ByteArray, mask: Int, owner: AppOwner?) {
+        val perApp = host.appRulesActive()
         fun answer(o: AppOwner?) {
             // 이 이름 자체를 사용자가 허용해 두었으면 그대로 통과
             val block = !host.isAllowed(q.name) && host.isBlocked(mask, o)
-            reply(pkt, if (block) DnsPackets.blockedResponse(pkt.payload, q) else resp)
+            reply(pkt, if (block) DnsPackets.blockedResponse(pkt.payload, q) else resp, perApp)
             host.record(q.name, q.qtype, block, o)
         }
-        if (owner == null && host.appRulesActive() && submitOwner { answer(lookup(pkt)) }) return
-        answer(owner)
+        if (owner == null && perApp) withOwner(pkt, ::answer) else answer(owner)
     }
 
     private fun fail(p: Pending) {
@@ -631,8 +640,14 @@ class DnsEngine(
         }
     }
 
-    private fun reply(pkt: UdpPacket, response: ByteArray) =
+    /**
+     * 안드로이드는 받은 답을 모든 앱이 함께 쓰는 저장소에 TTL만큼 담아 둔다.
+     * 앱마다 답이 다른 이름은 TTL 0으로 보내, 한 앱의 답이 다른 앱에 가지 않게 한다.
+     */
+    private fun reply(pkt: UdpPacket, response: ByteArray, perApp: Boolean = false) {
+        if (perApp) DnsCache.withTtl(response, 0)
         host.writeToTun(IpPackets.buildUdp(pkt.dstIp, pkt.srcIp, pkt.dstPort, pkt.srcPort, response))
+    }
 
     // ------------------------------------------------------------ DoH / TCP
 

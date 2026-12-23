@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
@@ -29,11 +30,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.adlull.android.LogEntry
+import com.adlull.android.Prefs
 import com.adlull.android.Stats
 import com.adlull.android.filter.FilterManager
-import kotlinx.coroutines.launch
+import com.adlull.android.filter.UserRules
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,7 +54,6 @@ import java.util.Locale
 @Composable
 fun LogScreen(modifier: Modifier) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val log by Stats.log.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableIntStateOf(0) } // 0 전체, 1 차단, 2 허용
@@ -88,8 +89,11 @@ fun LogScreen(modifier: Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(shown, key = { it.time.toString() + it.domain + it.qtype + it.hashCode() }) { e ->
+        // 맨 위를 보고 있으면 새 기록을 따라가고, 아래를 읽는 중이면 보던 자리를 지킴
+        val list = rememberLazyListState()
+        SideEffect { if (!list.canScrollBackward) list.requestScrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize(), list) {
+            items(shown, key = { it.id }) { e ->
                 Row(
                     Modifier.fillMaxWidth().clickable { selected = e }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -120,8 +124,14 @@ fun LogScreen(modifier: Modifier) {
             text = { Text(if (e.blocked) "이 도메인은 차단되었어요." else "이 도메인은 허용되었어요.") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { FilterManager.addUserRule(e.domain, allow = e.blocked) }
-                    Toast.makeText(ctx, if (e.blocked) "예외로 추가했어요" else "차단 목록에 추가했어요", Toast.LENGTH_SHORT).show()
+                    val rules = UserRules.add(Prefs.userRules, e.domain, allow = e.blocked)
+                    if (rules != null) applyChange(ctx) { FilterManager.setUserRules(rules); null }
+                    val msg = when {
+                        rules == null -> "규칙으로 만들 수 없는 이름이에요"
+                        e.blocked -> "예외로 추가했어요"
+                        else -> "차단 목록에 추가했어요"
+                    }
+                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                     selected = null
                 }) { Text(if (e.blocked) "차단 해제(예외 추가)" else "이 도메인 차단") }
             },

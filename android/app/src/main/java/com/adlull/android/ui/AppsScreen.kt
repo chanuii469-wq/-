@@ -1,8 +1,8 @@
 package com.adlull.android.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -60,7 +60,7 @@ import com.adlull.android.Prefs
 import com.adlull.android.Stats
 import com.adlull.android.vpn.AdBlockVpnService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,10 +68,21 @@ import java.util.Locale
 
 private class AppItem(val pkg: String, val label: String, val system: Boolean)
 
+/** 인터넷을 쓰는 설치된 앱. 탭을 열 때마다 기다리지 않도록 보관하고, 열 때 뒤에서 새로 읽어 바꿔 줌 */
+private val installedApps = MutableStateFlow<List<AppItem>?>(null)
+
+private fun loadApps(ctx: Context): List<AppItem> {
+    val pm = ctx.packageManager
+    return pm.getPackagesHoldingPermissions(arrayOf(Manifest.permission.INTERNET), 0)
+        .mapNotNull { it.applicationInfo }
+        .filter { it.packageName != ctx.packageName }
+        .map { AppItem(it.packageName, pm.getApplicationLabel(it).toString(), it.flags and ApplicationInfo.FLAG_SYSTEM != 0) }
+        .sortedBy { it.label.lowercase() }
+}
+
 @Composable
 fun AppsScreen(modifier: Modifier) {
     val ctx = LocalContext.current
-    val pm = ctx.packageManager
     var excluded by remember { mutableStateOf(Prefs.excludedApps) }
     val rules by AppRules.rules.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
@@ -79,26 +90,19 @@ fun AppsScreen(modifier: Modifier) {
     var onlyChanged by remember { mutableStateOf(false) }
     var openPkg by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val apps by produceState<List<AppItem>?>(null) {
-        value = withContext(Dispatchers.IO) {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                .filter { it.packageName != ctx.packageName && hasInternet(pm, it.packageName) }
-                .map {
-                    AppItem(it.packageName, pm.getApplicationLabel(it).toString(), it.flags and ApplicationInfo.FLAG_SYSTEM != 0)
-                }
-                .sortedBy { it.label.lowercase() }
-        }
-    }
+    val apps by installedApps.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { installedApps.value = withContext(Dispatchers.IO) { loadApps(ctx) } }
 
-    // 적용 여부(VPN 경유)는 VPN을 다시 연결해야 반영됨. 연속 변경을 모아서 한 번에 재시작
-    LaunchedEffect(excluded) {
-        if (excluded == Prefs.excludedApps) return@LaunchedEffect
+    // 적용 여부(VPN 경유)는 VPN을 다시 연결해야 반영됨
+    val setApplied = { pkg: String, on: Boolean ->
+        excluded = if (on) excluded - pkg else excluded + pkg
         Prefs.excludedApps = excluded
-        delay(1200)
-        AdBlockVpnService.restartIfRunning(ctx)
+        AdBlockVpnService.restartSoon(ctx)
     }
-
-    val setApplied = { pkg: String, on: Boolean -> excluded = if (on) excluded - pkg else excluded + pkg }
+    val setRule = { pkg: String, old: AppRule, new: AppRule ->
+        AppRules.set(pkg, new)
+        if (new.ads != old.ads || new.trackers != old.trackers) AdBlockVpnService.restartSoon(ctx)
+    }
 
     val open = openPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
     if (open != null) {
@@ -107,7 +111,7 @@ fun AppsScreen(modifier: Modifier) {
             applied = open.pkg !in excluded,
             rule = rules[open.pkg] ?: AppRule(),
             onApplied = { setApplied(open.pkg, it) },
-            onRule = { AppRules.set(open.pkg, it) },
+            onRule = { setRule(open.pkg, rules[open.pkg] ?: AppRule(), it) },
             onBack = { openPkg = null },
         )
         return
@@ -120,7 +124,8 @@ fun AppsScreen(modifier: Modifier) {
             modifier = Modifier.padding(start = 16.dp, top = 16.dp),
         )
         Text(
-            "문제가 있는 앱은 스위치를 꺼서 Adlull에서 빼고 다시 실행해 보세요. 앱을 누르면 광고·추적기 차단을 따로 설정할 수 있어요.",
+            "문제가 있는 앱은 스위치를 꺼서 Adlull에서 빼고 다시 실행해 보세요. " +
+                "유난히 느리게 켜지는 앱은 눌러서 '광고 차단'만 꺼 보세요.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -216,11 +221,11 @@ private fun AppDetail(
             }
 
             DetailSwitch(
-                "Adlull 적용", "끄면 이 앱의 트래픽이 Adlull를 전혀 거치지 않아요 (은행·결제 앱 문제 해결용)",
+                "Adlull 적용", "끄면 이 앱의 트래픽이 Adlull을 전혀 거치지 않아요 (은행·결제 앱 문제 해결용)",
                 applied, true, onApplied,
             )
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-            DetailSwitch("광고 차단", "광고 목록과 사용자 차단 규칙을 이 앱에 적용", rule.ads, applied && perAppSupported) {
+            DetailSwitch("광고 차단", "광고 목록과 사용자 차단 규칙을 이 앱에 적용. 막힌 광고를 기다리느라 느리게 켜지는 앱은 끄면 빨라져요", rule.ads, applied && perAppSupported) {
                 onRule(rule.copy(ads = it))
             }
             DetailSwitch("추적기 차단", "분석·추적 도구 목록을 이 앱에 적용", rule.trackers, applied && perAppSupported) {
@@ -256,7 +261,7 @@ private fun AppDetail(
                 )
             }
         }
-        items(recent, key = { it.time.toString() + it.domain + it.hashCode() }) { e ->
+        items(recent, key = { it.id }) { e ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     if (e.blocked) Icons.Filled.Block else Icons.Filled.CheckCircle, null,
@@ -304,6 +309,3 @@ private fun AppIcon(pkg: String, size: Dp) {
     }
     Box(Modifier.size(size)) { icon?.let { Image(it, null, Modifier.size(size)) } }
 }
-
-private fun hasInternet(pm: PackageManager, pkg: String): Boolean =
-    pm.checkPermission(Manifest.permission.INTERNET, pkg) == PackageManager.PERMISSION_GRANTED

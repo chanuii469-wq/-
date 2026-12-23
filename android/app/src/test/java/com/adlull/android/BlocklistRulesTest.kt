@@ -82,6 +82,18 @@ class BlocklistRulesTest {
         assertFalse(UserRules.parse(off)[0].enabled)
     }
 
+    /** 규칙 추가: 와일드카드도 되고(예전엔 강제 종료), 같은 대상은 새 규칙으로 바뀜 */
+    @Test fun addingUserRulesReplacesTheSameTarget() {
+        var text = UserRules.add("", "ads*.shop.kr", false)!!
+        assertEquals("||ads*.shop.kr^\n", text)
+        text = UserRules.add(text, "ads*.shop.kr", true)!!
+        assertEquals("@@||ads*.shop.kr^\n", text)
+        text = UserRules.add(text, "track.shop.kr", false)!!
+        text = UserRules.add(text, "track.shop.kr", true)!!
+        assertEquals("@@||ads*.shop.kr^\n@@||track.shop.kr^\n", text)
+        assertEquals(null, UserRules.add(text, "이건 도메인이 아님", false))
+    }
+
     /** 내장 목록이 페이지를 멈추게 하는 도메인을 막지 않는지 */
     @Test fun builtInListsNeverBlockPageCriticalHosts() {
         val b = Blocklist.Builder()

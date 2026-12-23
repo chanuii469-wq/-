@@ -34,7 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,14 +47,12 @@ import com.adlull.android.Prefs
 import com.adlull.android.filter.FilterManager
 import com.adlull.android.filter.UserRule
 import com.adlull.android.filter.UserRules
-import kotlinx.coroutines.launch
 
 /** 사용자 규칙을 한 줄씩 켜고 끄는 화면 */
 @Composable
 fun RulesScreen(modifier: Modifier, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val version by Prefs.version.collectAsStateWithLifecycle()
     val rules = remember(version) { UserRules.parse(Prefs.userRules) }
 
@@ -64,7 +61,7 @@ fun RulesScreen(modifier: Modifier, onBack: () -> Unit) {
     var mode by remember { mutableIntStateOf(0) } // 0 전체, 1 차단, 2 허용
     var textEdit by remember { mutableStateOf(false) }
 
-    fun save(list: List<UserRule>) = scope.launch { FilterManager.setUserRuleList(list) }
+    fun save(list: List<UserRule>) = applyChange(ctx) { FilterManager.setUserRuleList(list); null }
 
     Column(modifier.fillMaxSize()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -85,11 +82,11 @@ fun RulesScreen(modifier: Modifier, onBack: () -> Unit) {
                     SegmentedButton(addAllow, { addAllow = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("허용") }
                 }
                 Button(onClick = {
-                    val r = UserRules.normalize(input, addAllow)
-                    if (r == null) {
+                    val text = UserRules.add(Prefs.userRules, input, addAllow)
+                    if (text == null) {
                         Toast.makeText(ctx, "올바른 도메인이 아니에요", Toast.LENGTH_SHORT).show()
                     } else {
-                        scope.launch { FilterManager.addUserRule(r, addAllow) }
+                        applyChange(ctx) { FilterManager.setUserRules(text); null }
                         input = ""
                     }
                 }, Modifier.padding(start = 8.dp)) { Text("추가") }
@@ -173,7 +170,7 @@ fun RulesScreen(modifier: Modifier, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     textEdit = false
-                    scope.launch { FilterManager.setUserRules(text) }
+                    applyChange(ctx) { FilterManager.setUserRules(text); null }
                 }) { Text("저장") }
             },
             dismissButton = { TextButton(onClick = { textEdit = false }) { Text("취소") } },

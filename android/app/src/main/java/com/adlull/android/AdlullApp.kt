@@ -22,6 +22,7 @@ class AdlullApp : Application() {
     }
 
     companion object {
+        /** 화면이나 서비스가 닫혀도 끝까지 해야 하는 일 */
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 }

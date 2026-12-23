@@ -41,11 +41,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.adlull.android.R
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.adlull.android.Stats
 import com.adlull.android.filter.FilterManager
 import com.adlull.android.vpn.AdBlockVpnService
@@ -63,10 +67,13 @@ fun HomeScreen(modifier: Modifier, onStart: () -> Unit) {
     val dnsInfo by Stats.dnsInfo.collectAsStateWithLifecycle()
 
     var privateDns by remember { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(running) {
-        while (true) {
-            privateDns = strictPrivateDns(ctx)
-            delay(5000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { // 앱을 내려 두면 멈춤
+            while (true) {
+                privateDns = strictPrivateDns(ctx)
+                delay(5000)
+            }
         }
     }
 
@@ -82,7 +89,9 @@ fun HomeScreen(modifier: Modifier, onStart: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Box(
             Modifier.size(180.dp).clip(CircleShape).background(color.copy(alpha = 0.15f))
-                .clickable { if (running) AdBlockVpnService.stop(ctx) else onStart() },
+                .clickable(onClickLabel = if (running) "보호 끄기" else "보호 켜기", role = Role.Button) {
+                    if (running) AdBlockVpnService.stop(ctx) else onStart()
+                },
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(130.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {

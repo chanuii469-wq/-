@@ -92,7 +92,8 @@ fun SettingsScreen(modifier: Modifier) {
         HorizontalDivider()
         Header("시작")
         SwitchRow("부팅 시 자동 시작", "휴대폰을 켜면 마지막 상태대로 보호를 다시 켜요", Prefs.autoStart) { Prefs.autoStart = it }
-        ClickRow("상시 VPN 설정", "시스템 VPN 설정에서 Adlull를 '상시 사용'으로 지정하면 꺼지지 않아요") {
+        ClickRow("상시 VPN 설정", "시스템 VPN 설정에서 Adlull을 '상시 사용'으로 지정하면 꺼지지 않아요. " +
+            "'VPN 없이 연결 차단'은 켜지 마세요. 인터넷이 안 될 수 있어요") {
             ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 

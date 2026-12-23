@@ -123,6 +123,11 @@ class DnsEngineTest {
     private fun take(h: FakeHost, timeoutMs: Long = 2000): UdpPacket? =
         h.out.poll(timeoutMs, TimeUnit.MILLISECONDS)?.let { IpPackets.parseUdp(it, it.size) }
 
+    private fun awaitCount(n: AtomicInteger, atLeast: Int) {
+        val end = System.nanoTime() + 2_000_000_000L
+        while (n.get() < atLeast && System.nanoTime() < end) Thread.sleep(2)
+    }
+
     private fun idOf(m: ByteArray) = ((m[0].toInt() and 0xFF) shl 8) or (m[1].toInt() and 0xFF)
     private fun rcodeOf(m: ByteArray) = m[3].toInt() and 0x0F
 
@@ -286,6 +291,7 @@ class DnsEngineTest {
         val ms = (System.nanoTime() - t0) / 1_000_000
         assertEquals(0, rcodeOf(r.payload))
         assertEquals(1, fastPublic.received.get()) // 처음부터 동시에 보냄
+        awaitCount(slowPrimary.received, 1) // 답은 이미 왔어도 느린 서버의 스레드는 아직 못 셌을 수 있음
         assertEquals(1, slowPrimary.received.get())
         assertTrue("race took ${ms}ms", ms < 150)
     }
@@ -388,6 +394,37 @@ class DnsEngineTest {
         val perApp = FakeHost(listOf(up.address), blocked = setOf("shop.track.example"), appRules = true, exemptApp = true)
         val e = engine(perApp)
         repeat(2) { send(e, 2 + it, "metrics.shop.example", 51200 + it); assertArrayEquals(ip, lastIp(take(perApp)!!.payload)) }
+    }
+
+    // ---------------------------------------------------------------- 앱별 설정
+
+    private fun ttlOf(m: ByteArray) = m.copyOfRange(m.size - 10, m.size - 6).fold(0) { a, b -> (a shl 8) or (b.toInt() and 0xFF) }
+
+    /** 광고 차단을 꺼 둔 앱은 켜지면서 요청이 한꺼번에 몰려도 하나도 막히면 안 됨 */
+    @Test fun exemptAppIsNeverBlockedDuringBurst() {
+        val up = fakeDns()
+        val names = (0 until 120).map { "sdk$it.example" }
+        val h = FakeHost(listOf(up.address), blocked = names.toSet(), appRules = true, exemptApp = true)
+        val e = engine(h)
+        names.forEachIndexed { i, n -> send(e, i, n, 57000 + i) }
+        val wrong = names.count { lastIp(take(h)!!.payload).contentEquals(ByteArray(4)) }
+        assertEquals("wrongly blocked", 0, wrong)
+    }
+
+    /** 앱마다 답이 다른 이름은 TTL 0으로 답해야 안드로이드가 한 앱의 답을 다른 앱에 돌려주지 않음 */
+    @Test fun perAppAnswersAreNotCachedByTheSystem() {
+        val up = fakeDns()
+        val blockedApp = FakeHost(listOf(up.address), blocked = setOf("ads.example"), appRules = true)
+        send(engine(blockedApp), 1, "ads.example", 58000)
+        assertEquals(0, ttlOf(take(blockedApp)!!.payload))
+        val exempt = FakeHost(listOf(up.address), blocked = setOf("ads.example"), appRules = true, exemptApp = true)
+        val e = engine(exempt)
+        repeat(2) { send(e, it, "ads.example", 58100 + it); assertEquals(0, ttlOf(take(exempt)!!.payload)) } // 새 답과 캐시
+        send(e, 9, "site.example", 58200) // 목록과 상관없는 이름은 평소대로 캐시
+        assertTrue(ttlOf(take(exempt)!!.payload) > 0)
+        val noRules = FakeHost(listOf(up.address), blocked = setOf("ads.example"))
+        send(engine(noRules), 1, "ads.example", 58300)
+        assertTrue(ttlOf(take(noRules)!!.payload) > 0)
     }
 
     // ---------------------------------------------------------------- 부하

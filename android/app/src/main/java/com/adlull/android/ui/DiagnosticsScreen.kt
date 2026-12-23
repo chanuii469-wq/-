@@ -35,29 +35,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.adlull.android.BuildConfig
 import com.adlull.android.Diagnostics
 import com.adlull.android.Prefs
 import com.adlull.android.Stats
 import kotlinx.coroutines.delay
 
-/** 속도·발열 원인을 찾기 위한 진단 화면. 열려 있는 동안만 2초마다 갱신 */
+/** 속도·발열 원인을 찾기 위한 진단 화면. 보고 있는 동안만 2초마다 갱신 */
 @Composable
 fun DiagnosticsScreen(modifier: Modifier, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     var rows by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
-        var lastCpu = Process.getElapsedCpuTime()
-        var lastWall = SystemClock.elapsedRealtime()
-        var recentCpu = "측정 중…"
-        while (true) {
-            rows = collect(ctx, recentCpu)
-            delay(2000)
-            val cpu = Process.getElapsedCpuTime(); val wall = SystemClock.elapsedRealtime()
-            recentCpu = "%.1f%%".format((cpu - lastCpu) * 100.0 / (wall - lastWall).coerceAtLeast(1))
-            lastCpu = cpu; lastWall = wall
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastCpu = Process.getElapsedCpuTime()
+            var lastWall = SystemClock.elapsedRealtime()
+            var recentCpu = "측정 중…"
+            while (true) {
+                rows = collect(ctx, recentCpu)
+                delay(2000)
+                val cpu = Process.getElapsedCpuTime(); val wall = SystemClock.elapsedRealtime()
+                recentCpu = "%.1f%%".format((cpu - lastCpu) * 100.0 / (wall - lastWall).coerceAtLeast(1))
+                lastCpu = cpu; lastWall = wall
+            }
         }
     }
 

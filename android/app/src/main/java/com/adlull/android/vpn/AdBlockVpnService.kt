@@ -11,14 +11,17 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import android.system.OsConstants
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.adlull.android.AdlullApp
-import com.adlull.android.AppRule
 import com.adlull.android.AppRules
 import com.adlull.android.Diagnostics
 import com.adlull.android.Prefs
@@ -33,6 +36,7 @@ import com.adlull.android.filter.FilterManager
 import com.adlull.android.ui.MainActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -61,11 +65,31 @@ class AdBlockVpnService : VpnService() {
 
         fun start(ctx: Context) = send(ctx, ACTION_START)
         fun stop(ctx: Context) = send(ctx, ACTION_STOP)
-        fun restartIfRunning(ctx: Context) { if (Stats.running.value) send(ctx, ACTION_RESTART) }
+
+        private const val RESTART_DELAY_MS = 1200L
+        private var restartJob: Job? = null
+
+        /**
+         * 설정이 바뀌어 다시 연결해야 할 때. 연달아 바꾸면 마지막 변경 뒤 한 번만 하고, 그 화면을 떠나도 반영된다.
+         * 다시 연결하면 안드로이드와 브라우저가 담아 둔 이전 DNS 답도 함께 지워져, 바뀐 설정이 바로 적용된다.
+         */
+        @Synchronized
+        fun restartSoon(ctx: Context) {
+            val app = ctx.applicationContext
+            restartJob?.cancel()
+            restartJob = AdlullApp.appScope.launch(Dispatchers.Main) {
+                delay(RESTART_DELAY_MS)
+                if (Stats.running.value) runCatching { send(app, ACTION_RESTART) }.onFailure { Log.w(TAG, "restart denied", it) }
+            }
+        }
 
         /** VPN을 다시 연결해도 DNS 캐시는 유지 */
         private val sharedCache = DnsCache()
         private const val LIST_WAIT_MS = 8_000L
+        private const val RECONNECT_DELAY_MS = 1000L
+        private const val MAX_RECONNECTS = 5
+        /** 이만큼 버틴 연결은 정상이었다고 보고 재연결 횟수를 처음부터 다시 셈 */
+        private const val STABLE_MS = 60_000L
 
         private fun send(ctx: Context, action: String) {
             val i = Intent(ctx, AdBlockVpnService::class.java).setAction(action)
@@ -97,17 +121,16 @@ class AdBlockVpnService : VpnService() {
         override fun writeToTun(packet: ByteArray) = write(packet)
         override fun match(name: String) = Stats.blocklist.match(name)
         override fun isAllowed(name: String) = Stats.blocklist.isAllowed(name)
-        override fun appRulesActive() = AppRules.rules.value.isNotEmpty()
+        override fun appRulesActive() = AppRules.active.affectsBlocking
         override fun isBlocked(mask: Int, owner: AppOwner?): Boolean {
-            val rule = owner?.pkg?.let { AppRules[it] } ?: AppRule()
+            val rule = AppRules.active.of(owner?.pkgs)
             return (mask and (Blocklist.ADS or Blocklist.USER) != 0 && rule.ads) ||
                 (mask and Blocklist.TRACKERS != 0 && rule.trackers)
         }
         override fun logEnabled() = Prefs.hot.logQueries
         override fun lookupOwner(packet: UdpPacket) = ownerApp(packet)
         override fun record(name: String, qtype: Int, blocked: Boolean, owner: AppOwner?) {
-            val log = owner?.pkg?.let { AppRules[it].log } ?: true
-            Stats.record(name, qtype, blocked, owner?.label, owner?.pkg, log)
+            Stats.record(name, qtype, blocked, owner?.label, owner?.pkg, AppRules.active.logs(owner?.pkgs))
             if (blocked) updateNotification()
         }
         override fun servers(): List<InetSocketAddress> = upstream.servers()
@@ -131,9 +154,7 @@ class AdBlockVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 Prefs.wasRunning = false
-                stopVpn()
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                shutDown()
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
@@ -142,21 +163,30 @@ class AdBlockVpnService : VpnService() {
             }
             // ACTION_START, 또는 시스템의 '상시 VPN'이 시작한 경우
             else -> {
-                restarts = 0
+                reconnects = 0
                 startVpn()
             }
         }
         return START_STICKY
     }
 
+    /** 다른 VPN이 켜지거나 사용자가 시스템 설정에서 끊음. 시스템이 다른 스레드에서 부르므로 메인으로 옮겨 처리 */
     override fun onRevoke() {
-        // 다른 VPN이 켜지거나 사용자가 시스템 설정에서 끊음
-        Prefs.wasRunning = false
+        mainHandler.post {
+            Prefs.wasRunning = false
+            shutDown()
+        }
+    }
+
+    private fun shutDown() {
         stopVpn()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        Diagnostics.poolInfo = { "-" }
         stopVpn()
         engine.stop()
         upstream.close()
@@ -193,6 +223,9 @@ class AdBlockVpnService : VpnService() {
             // IPv6는 터널로 받지 않고 원래 네트워크로 그대로 나가도록 허용한다.
             .allowFamily(OsConstants.AF_INET6)
             .allowFamily(OsConstants.AF_INET)
+            // 이 설정이 없으면 안드로이드가 VPN을 켜고 끌 때마다 모든 앱의 연결을 끊고,
+            // 특정 망을 직접 골라 쓰는 앱(통신사 본인 인증, 화면 전송, 기기 연결 앱 등)을 막는다. DNS만 다루므로 필요 없음.
+            .allowBypass()
             .setMtu(1500)
             .setBlocking(true)
             .setConfigureIntent(mainIntent())
@@ -215,12 +248,12 @@ class AdBlockVpnService : VpnService() {
             return
         }
         tun = pfd
+        connectedAt = SystemClock.elapsedRealtime()
         out = FileOutputStream(pfd.fileDescriptor)
         Stats.running.value = true
         Prefs.wasRunning = true
         reader = Thread({ readLoop(pfd) }, "vpn-reader").also { it.start() }
         Diagnostics.vpnStarts++
-        QuickTileService.refresh(this)
     }
 
     private fun stopVpn() {
@@ -233,7 +266,6 @@ class AdBlockVpnService : VpnService() {
         out = null
         Stats.running.value = false
         Stats.save()
-        QuickTileService.refresh(this)
     }
 
     /**
@@ -264,19 +296,31 @@ class AdBlockVpnService : VpnService() {
         // 직접 끈 게 아닌데 터널이 끊겼으면(네트워크 전환 등) 잠시 뒤 다시 연결
         if (!Thread.currentThread().isInterrupted && tun === pfd) {
             Diagnostics.tunnelEnds++
-            mainHandler.postDelayed({
-                if (tun === pfd && restarts++ < 5) {
-                    Log.w(TAG, "tunnel ended, reconnecting")
-                    Diagnostics.autoReconnects++
-                    stopVpn()
-                    startVpn()
-                }
-            }, 1000)
+            mainHandler.postDelayed({ reconnect(pfd) }, RECONNECT_DELAY_MS)
         }
     }
 
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var restarts = 0
+    /**
+     * 끊긴 터널을 닫고 다시 연결. 연결하자마자 계속 끊기면 깨끗이 끈다.
+     * (읽는 쪽이 없는 터널을 그대로 두면 모든 앱의 DNS가 막혀 인터넷이 안 됨)
+     */
+    private fun reconnect(ended: ParcelFileDescriptor) {
+        if (tun !== ended) return
+        if (SystemClock.elapsedRealtime() - connectedAt > STABLE_MS) reconnects = 0
+        if (reconnects++ < MAX_RECONNECTS) {
+            Log.w(TAG, "tunnel ended, reconnecting")
+            Diagnostics.autoReconnects++
+            stopVpn()
+            startVpn()
+        } else {
+            Log.e(TAG, "tunnel keeps ending, turning off")
+            shutDown()
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var reconnects = 0
+    private var connectedAt = 0L
 
     private fun write(packet: ByteArray) {
         val o = out ?: return
@@ -310,7 +354,7 @@ class AdBlockVpnService : VpnService() {
         } catch (e: Exception) {
             pkgs[0]
         }
-        return AppOwner(pkgs[0], label)
+        return AppOwner(pkgs[0], label, pkgs.asList())
     }
 
     // ---------------- 알림 ----------------
@@ -355,6 +399,7 @@ class AdBlockVpnService : VpnService() {
         val now = System.currentTimeMillis()
         if (now - lastNotify < 30_000) return // 알림 갱신은 30초에 한 번만
         lastNotify = now
+        if (!getSystemService(PowerManager::class.java).isInteractive) return // 화면이 꺼져 있으면 볼 사람이 없음
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
         } catch (_: SecurityException) {

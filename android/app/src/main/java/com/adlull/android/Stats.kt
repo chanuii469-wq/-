@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 data class LogEntry(
+    /** 화면 목록의 고유 키. 같은 순간에 똑같은 요청이 두 번 올 수 있어 다른 값으로는 구분할 수 없음 */
+    val id: Long,
     val time: Long,
     val domain: String,
     val qtype: Int,
@@ -55,6 +57,7 @@ object Stats {
     private val domainCounts = HashMap<String, Int>()
     private val appCounts = HashMap<String, Int>()
     private val pkgCounts = HashMap<String, LongArray>()
+    private var nextLogId = 0L
     private var logDirty = false
     private var topDirty = false
     private var unsaved = 0
@@ -159,7 +162,7 @@ object Stats {
             if (isBlocked) c[1]++
         }
         if (log && Prefs.hot.logQueries) {
-            logBuf.addFirst(LogEntry(System.currentTimeMillis(), domain, qtype, isBlocked, app, pkg))
+            logBuf.addFirst(LogEntry(nextLogId++, System.currentTimeMillis(), domain, qtype, isBlocked, app, pkg))
             if (logBuf.size > LOG_SIZE) logBuf.removeLast()
             logDirty = true
         }
@@ -181,16 +184,21 @@ object Stats {
     fun reset() {
         queries = 0; blocked = 0
         domainCounts.clear(); appCounts.clear(); pkgCounts.clear()
-        logBuf.clear()
-        logDirty = true; topDirty = true
+        avgUpstreamMs = -1.0; cacheHits = 0; resolved = 0
+        topDirty = true
+        emptyLog()
         save()
         publish()
     }
 
     @Synchronized
     fun clearLog() {
+        emptyLog()
+    }
+
+    private fun emptyLog() {
         logBuf.clear()
-        logDirty = true
-        publish()
+        logDirty = false
+        _log.value = emptyList()
     }
 }

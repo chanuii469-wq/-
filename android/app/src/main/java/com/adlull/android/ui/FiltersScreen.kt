@@ -1,6 +1,5 @@
 package com.adlull.android.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,15 +49,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import com.adlull.android.filter.Blocklist
 import com.adlull.android.filter.FilterManager
 import com.adlull.android.filter.UserRules
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val DOWNLOAD_FAILED = "목록을 받지 못했어요. 주소나 인터넷 연결을 확인해 주세요"
+
 @Composable
 fun FiltersScreen(modifier: Modifier) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val subs by FilterManager.subs.collectAsStateWithLifecycle()
     val busy by FilterManager.busy.collectAsStateWithLifecycle()
     val rules by FilterManager.ruleCount.collectAsStateWithLifecycle()
@@ -88,13 +86,9 @@ fun FiltersScreen(modifier: Modifier) {
                 )
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = !busy, onClick = {
-                        scope.launch {
+                        runToEnd(ctx) {
                             val failed = FilterManager.updateAll()
-                            Toast.makeText(
-                                ctx,
-                                if (failed.isEmpty()) "필터를 업데이트했어요" else "실패: ${failed.joinToString()}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            if (failed.isEmpty()) "필터를 업데이트했어요" else "실패: ${failed.joinToString()}"
                         }
                     }) {
                         Icon(Icons.Filled.Refresh, null); Spacer(Modifier.height(0.dp)); Text(" 모두 업데이트")
@@ -120,11 +114,11 @@ fun FiltersScreen(modifier: Modifier) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (s.custom) IconButton(onClick = { scope.launch { FilterManager.remove(s.id) } }) {
+                        if (s.custom) IconButton(onClick = { applyChange(ctx) { FilterManager.remove(s.id); null } }) {
                             Icon(Icons.Filled.Delete, "삭제")
                         }
                         Switch(checked = s.enabled, enabled = !busy, onCheckedChange = { v ->
-                            scope.launch { FilterManager.setEnabled(s.id, v) }
+                            applyChange(ctx) { if (FilterManager.setEnabled(s.id, v)) null else DOWNLOAD_FAILED }
                         })
                     }
                 }
@@ -156,7 +150,10 @@ fun FiltersScreen(modifier: Modifier) {
             title = { Text("필터 목록 추가") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("hosts 형식이나 필터 규칙 형식(||domain^) 목록 주소를 입력하세요.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "hosts 형식이나 필터 규칙 형식(||domain^) 목록의 https:// 주소를 입력하세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     OutlinedTextField(name, { name = it }, label = { Text("이름") }, singleLine = true)
                     OutlinedTextField(url, { url = it }, label = { Text("URL") }, singleLine = true)
                     Text("분류 (앱별 설정에서 따로 켜고 끌 수 있어요)", style = MaterialTheme.typography.bodySmall)
@@ -167,9 +164,12 @@ fun FiltersScreen(modifier: Modifier) {
                 }
             },
             confirmButton = {
-                TextButton(enabled = url.startsWith("http") && url.length > 10, onClick = {
+                // http:// 주소는 안드로이드가 막아서 받을 수 없음
+                TextButton(enabled = url.trim().let { it.startsWith("https://") && it.length > 10 }, onClick = {
                     adding = false
-                    scope.launch { FilterManager.addCustom(name.trim(), url.trim(), category) }
+                    applyChange(ctx) {
+                        if (FilterManager.addCustom(name.trim(), url.trim(), category)) "목록을 추가했어요" else DOWNLOAD_FAILED
+                    }
                 }) { Text("추가") }
             },
             dismissButton = { TextButton(onClick = { adding = false }) { Text("취소") } },
