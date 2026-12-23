@@ -3,6 +3,7 @@ package com.adlull.android
 import com.adlull.android.dns.DnsPackets
 import com.adlull.android.filter.Blocklist
 import com.adlull.android.filter.UserRules
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,8 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.InputStream
+import kotlin.random.Random
 
 class BlocklistRulesTest {
     private fun build(list: List<String>, user: List<String> = emptyList()): Blocklist {
@@ -130,12 +133,57 @@ class BlocklistRulesTest {
         assertEquals(emptyList<String>(), DnsPackets.cnameTargets(loop))
     }
 
+    private fun bytesOf(b: Blocklist.Builder) =
+        ByteArrayOutputStream().also { b.build().writeTo(DataOutputStream(it)) }.toByteArray()
+
+    /** 파일을 빠르게 읽는 길(parse)과 한 줄씩 해석한 결과(parseLine)가 같은지 */
+    private fun assertSameResult(text: String, random: Random = Random(1)) {
+        val slow = Blocklist.Builder()
+        val expected = text.lineSequence().sumOf { Blocklist.parseLine(it, slow) }
+        // 네트워크·디스크처럼 들쭉날쭉한 크기로 나눠 돌려주는 입력
+        val chunks = object : InputStream() {
+            val src = ByteArrayInputStream(text.toByteArray())
+            override fun read() = src.read()
+            override fun read(b: ByteArray, off: Int, len: Int) = src.read(b, off, minOf(len, random.nextInt(1, 7000)))
+        }
+        val fast = Blocklist.Builder()
+        assertEquals("규칙 수: ${text.take(80)}", expected, Blocklist.parse(chunks, fast))
+        assertArrayEquals("목록: ${text.take(80)}", bytesOf(slow), bytesOf(fast))
+    }
+
+    @Test fun fastFileParserMatchesLineParser() {
+        fun long(n: Int) = "||${"a".repeat(n - 2)}.b^"
+        val tricky = listOf(
+            "||ads.example.com^", "||ADS.Example.com^", "||a.b^\$important", "||a.b^\$badfilter", "||a.b^\$client", "||x.y", "||x.y.^",
+            "||.x.y^", "||a..b^", "||-a.b^", "||_a.b^", "||*.w.example^", "||ad*.w.example^", "|exact.example^|", "||c.d^|", "||e.f/path^",
+            "||localhost.localdomain^", "||nodots^", "||^", "||", "|", "^", "|a.b^", "@@||ok.example^", "@@ok2.example", "@@||ok3.example^|",
+            "plain.example", "-dash.example", ".dot.example", "_srv.example", "1.2.3.4", "0.0.0.0", "0.0.0.0 ", "0.0.0.1 z.example",
+            "0.0.0.0 h.example", "0.0.0.0 0.0.0.0", "0.0.0.0 localhost", "0.0.0.0 localhost.localdomain", "0.0.0.0  two.example",
+            "0.0.0.0\ttab.example", "0.0.0.0 h.example # 메모", "0.0.0.0 h.example other.example", "0.0.0.0 H.example", "0.0.0.0 -h.example",
+            "127.0.0.1 l.example", ":: six.example", "1.1.1.1 no.example", "! 주석 \$badfilter", "# 주석", "[Adblock Plus]", "  ||space.example^  ",
+            "||한글.example^", "\uFEFF||bom.example^", "##.ad", "a.b##.ad", "a.b #메모", "", " ", long(252), long(253), long(254), "! " + "x".repeat(200_000),
+        )
+        for (line in tricky) for (end in listOf("", "\n", "\r\n")) assertSameResult(line + end)
+        assertSameResult(tricky.joinToString("\n"))
+        assertSameResult(tricky.joinToString("\r\n"))
+
+        val random = Random(7)
+        val chars = "||@^\$.0 a-_*#!/A\tb1.c"
+        repeat(20) {
+            val lines = List(3000) {
+                val body = String(CharArray(random.nextInt(0, 12)) { chars[random.nextInt(chars.length)] })
+                listOf("", "||", "||", "@@||", "0.0.0.0 ", "|").random(random) + body + listOf("", "^", "^", ".com^", "^|").random(random)
+            }
+            assertSameResult(lines.joinToString(if (it % 2 == 0) "\n" else "\r\n"), random)
+        }
+    }
+
     /** 실제 목록 파일이 있을 때만 도는 점검: 환경변수 ADLULL_LISTS=폴더 (목록은 저장소에 넣지 않음) */
     @Test fun realListsIfAvailable() {
         val dir = System.getenv("ADLULL_LISTS")?.let(::File) ?: return
         val t0 = System.nanoTime()
         val b = Blocklist.Builder()
-        val n = listOf("adguard.txt", "listkr.txt", "hz-light.txt").sumOf { f -> File(dir, f).useLines { s -> s.sumOf { Blocklist.parseLine(it, b) } } }
+        val n = listOf("adguard.txt", "listkr.txt", "hz-light.txt").sumOf { f -> File(dir, f).inputStream().use { Blocklist.parse(it, b) } }
         File("src/main/assets/default_compat.txt").forEachLine { Blocklist.parseLine(it, b) }
         val bl = b.build()
         val ms = (System.nanoTime() - t0) / 1_000_000

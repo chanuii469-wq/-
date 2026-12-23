@@ -2,6 +2,8 @@ package com.adlull.android.filter
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
 
 /**
  * 도메인 차단/허용 목록 (메모리 절약형).
@@ -82,7 +84,9 @@ class Blocklist private constructor(
         out.writeInt(size)
         for (a in arrayOf(ads, trackers, user, allow, userAllow)) {
             out.writeInt(a.size)
-            for (v in a) out.writeLong(v)
+            val bytes = ByteBuffer.allocate(a.size * 8)
+            bytes.asLongBuffer().put(a)
+            out.write(bytes.array())
         }
         out.writeInt(patterns.size)
         for (p in patterns) p.writeTo(out)
@@ -95,16 +99,15 @@ class Blocklist private constructor(
         private val user = LongList()
         private val allowed = LongList()
         private val userAllowed = LongList()
-        private val disabled = HashSet<Long>()
+        private val disabled = LongList()
         private val patterns = LinkedHashSet<HostPattern>()
 
-        fun add(domain: String, flag: Int) {
-            val h = hash(domain, 0, domain.length)
-            when (flag) {
-                TRACKERS -> trackers.add(h)
-                USER -> user.add(h)
-                else -> ads.add(h)
-            }
+        fun add(domain: String, flag: Int) = add(hash(domain, 0, domain.length), flag)
+
+        internal fun add(hash: Long, flag: Int) = when (flag) {
+            TRACKERS -> trackers.add(hash)
+            USER -> user.add(hash)
+            else -> ads.add(hash)
         }
 
         fun allow(domain: String, flag: Int = ADS) {
@@ -117,8 +120,9 @@ class Blocklist private constructor(
         fun add(pattern: HostPattern) { patterns.add(pattern) }
 
         fun build(): Blocklist {
-            val a = ads.sortedUnique(disabled)
-            val t = trackers.sortedUnique(disabled)
+            val off = disabled.sortedUnique()
+            val a = ads.sortedUnique(off)
+            val t = trackers.sortedUnique(off)
             val u = user.sortedUnique()
             return Blocklist(
                 a, t, u, allowed.sortedUnique(), userAllowed.sortedUnique(), patterns.toList(),
@@ -139,18 +143,26 @@ class Blocklist private constructor(
 
         fun readFrom(input: DataInputStream): Blocklist {
             val size = input.readInt()
-            val a = Array(5) { LongArray(input.readInt()).also { a -> for (i in a.indices) a[i] = input.readLong() } }
+            val a = Array(5) {
+                // 숫자를 하나씩 읽으면 앱이 켜질 때마다 수십만 번 호출하게 되므로 통째로 읽음
+                val bytes = ByteArray(input.readInt() * 8)
+                input.readFully(bytes)
+                LongArray(bytes.size / 8).also { ByteBuffer.wrap(bytes).asLongBuffer().get(it) }
+            }
             val patterns = List(input.readInt()) { HostPattern.readFrom(input) }
             return Blocklist(a[0], a[1], a[2], a[3], a[4], patterns, size)
         }
 
+        private const val FNV_START = -0x340d631b7bdddcdbL
+        private const val FNV_PRIME = 0x100000001b3L
+
         /** FNV-1a 64비트. 대문자는 소문자로 취급 (문자열 할당 없이 부분 문자열 해시) */
         fun hash(s: String, start: Int, end: Int): Long {
-            var h = -0x340d631b7bdddcdbL
+            var h = FNV_START
             for (i in start until end) {
                 var c = s[i].code
                 if (c in 65..90) c += 32
-                h = (h xor c.toLong()) * 0x100000001b3L
+                h = (h xor c.toLong()) * FNV_PRIME
             }
             return h
         }
@@ -177,7 +189,7 @@ class Blocklist private constructor(
 
         /** 도메인 형식 검사 (정규식보다 빠른 수동 검사): 영문·숫자·_- 라벨 2개 이상 */
         private fun isDomain(s: String): Boolean {
-            if (s.isEmpty() || s.length > 253) return false
+            if (s.isEmpty() || s.length > MAX_DOMAIN) return false
             var labelLen = 0
             var dots = 0
             for (c in s) {
@@ -234,6 +246,76 @@ class Blocklist private constructor(
             if (l in SKIP || !isDomain(l)) return null
             return l to isAllow
         }
+
+        /**
+         * 목록 파일 전체를 해석해 builder에 추가. @return 규칙 수
+         * 목록의 99%는 '||도메인^'처럼 단순한 줄이다. 이런 줄은 문자열을 만들지 않고 바이트에서 바로 해시를 구하고,
+         * 조금이라도 다르게 생긴 줄만 [parseLine]으로 해석한다. 결과는 모든 줄을 parseLine으로 해석한 것과 같다.
+         */
+        fun parse(input: InputStream, builder: Builder, flag: Int = ADS): Int {
+            var buf = ByteArray(1 shl 16)
+            var len = 0
+            var count = 0
+            while (true) {
+                val n = input.read(buf, len, buf.size - len)
+                val scanned = len
+                if (n > 0) len += n
+                var start = 0
+                for (i in scanned until len) if (buf[i] == NEWLINE) {
+                    count += parseBytes(buf, start, i, builder, flag)
+                    start = i + 1
+                }
+                if (n < 0) return if (start < len) count + parseBytes(buf, start, len, builder, flag) else count
+                // 아직 끝나지 않은 줄은 앞으로 옮겨 이어 읽음
+                buf.copyInto(buf, 0, start, len)
+                len -= start
+                if (len == buf.size) buf = buf.copyOf(len * 2)
+            }
+        }
+
+        /** buf[from, to)의 한 줄을 해석 */
+        private fun parseBytes(buf: ByteArray, from: Int, to: Int, builder: Builder, flag: Int): Int {
+            var end = if (to > from && buf[to - 1] == '\r'.code.toByte()) to - 1 else to
+            if (from == end) return 0
+            var i = from
+            when (buf[from].toInt().toChar()) {
+                '!', '#', '[' -> return 0 // 주석
+                '|' -> if (end - from > 3 && buf[from + 1] == '|'.code.toByte() && buf[end - 1] == '^'.code.toByte()) {
+                    i += 2
+                    end--
+                }
+                '0' -> if (HOSTS_PREFIX.indices.all { from + it < end && buf[from + it] == HOSTS_PREFIX[it] }) i += HOSTS_PREFIX.size
+                '-', '.' -> i = end // 단순한 줄이 아님
+                else -> {}
+            }
+            var h = FNV_START
+            var label = 0
+            var dots = 0
+            if (end - i > MAX_DOMAIN) i = end
+            while (i < end) {
+                val c = buf[i++].toInt()
+                if (c in 97..122 || c in 48..57 || c == 45 || c == 95) { // a-z 0-9 - _
+                    label++
+                } else if (c == 46 && label > 0) {
+                    label = 0
+                    dots++
+                } else {
+                    label = 0
+                    break
+                }
+                h = (h xor c.toLong()) * FNV_PRIME
+            }
+            if (dots > 0 && label > 0 && h != LOCALHOST) {
+                builder.add(h, flag)
+                return 1
+            }
+            return String(buf, from, to - from, Charsets.UTF_8).lineSequence().sumOf { parseLine(it, builder, flag) }
+        }
+
+        private const val NEWLINE = '\n'.code.toByte()
+        private const val MAX_DOMAIN = 253
+        private val HOSTS_PREFIX = "0.0.0.0 ".toByteArray()
+        private val LOCALHOST = "localhost.localdomain".let { hash(it, 0, it.length) }
 
         /** 한 줄을 해석해 builder에 추가. @return 규칙이면 1, 아니면 0 */
         fun parseLine(raw: String, builder: Builder, flag: Int = ADS): Int {
@@ -372,11 +454,18 @@ private class LongList {
         a[n++] = v
     }
 
-    fun sortedUnique(except: Set<Long> = emptySet()): LongArray {
+    /** @param except 뺄 값 (정렬된 배열) */
+    fun sortedUnique(except: LongArray = LongArray(0)): LongArray {
         val s = a.copyOf(n)
         s.sort()
         var w = 0
-        for (i in s.indices) if ((i == 0 || s[i] != s[i - 1]) && (except.isEmpty() || s[i] !in except)) s[w++] = s[i]
+        var x = 0
+        for (i in s.indices) {
+            val v = s[i]
+            if (i > 0 && v == s[i - 1]) continue
+            while (x < except.size && except[x] < v) x++
+            if (x == except.size || except[x] != v) s[w++] = v
+        }
         return s.copyOf(w)
     }
 }

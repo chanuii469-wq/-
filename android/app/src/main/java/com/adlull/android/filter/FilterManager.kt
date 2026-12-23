@@ -291,13 +291,19 @@ object FilterManager {
 
     private fun sameContent(a: File, b: File): Boolean {
         if (a.length() != b.length()) return false
-        a.inputStream().buffered().use { x ->
-            b.inputStream().buffered().use { y ->
-                while (true) {
-                    val c = x.read()
-                    if (c != y.read()) return false
-                    if (c < 0) return true
+        val x = ByteArray(1 shl 16)
+        val y = ByteArray(1 shl 16)
+        DataInputStream(a.inputStream()).use { p ->
+            DataInputStream(b.inputStream()).use { q ->
+                var left = a.length()
+                while (left > 0) {
+                    val n = minOf(left, x.size.toLong()).toInt()
+                    p.readFully(x, 0, n)
+                    q.readFully(y, 0, n)
+                    if (!x.contentEquals(y)) return false
+                    left -= n
                 }
+                return true
             }
         }
     }
@@ -361,14 +367,13 @@ object FilterManager {
         val builder = Blocklist.Builder()
         for (s in _subs.value.filter { it.enabled }) {
             try {
-                var n = 0
-                val reader = if (s.url?.startsWith("asset:") == true) {
-                    appCtx.assets.open(s.url.removePrefix("asset:")).bufferedReader()
+                val input = if (s.url?.startsWith("asset:") == true) {
+                    appCtx.assets.open(s.url.removePrefix("asset:"))
                 } else {
-                    fileFor(s).takeIf { it.exists() }?.bufferedReader()
+                    fileFor(s).takeIf { it.exists() }?.inputStream()
                 }
-                reader?.useLines { seq -> seq.forEach { n += Blocklist.parseLine(it, builder, s.category) } }
-                if (reader != null && s.ruleCount != n) update(s.id) { it.copy(ruleCount = n) }
+                val n = input?.use { Blocklist.parse(it, builder, s.category) } ?: continue
+                if (s.ruleCount != n) update(s.id) { it.copy(ruleCount = n) }
             } catch (e: Exception) {
                 Log.w(TAG, "load failed: ${s.id}", e)
             }
