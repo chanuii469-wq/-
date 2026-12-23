@@ -83,11 +83,6 @@ fun SettingsScreen(modifier: Modifier) {
 
         HorizontalDivider()
         Header("차단")
-        SwitchRow(
-            "NXDOMAIN으로 응답",
-            "끄면 0.0.0.0으로 응답해요. 일부 앱이 재시도를 반복하면 켜 보세요",
-            Prefs.nxdomain,
-        ) { Prefs.nxdomain = it }
         SwitchRow("DNS 요청 기록", "기록 탭에 최근 ${Stats.LOG_SIZE}개 요청을 보여줘요", Prefs.logQueries) { Prefs.logQueries = it }
         SwitchRow("필터 자동 업데이트", "하루에 한 번 필터 목록을 새로 받아요", Prefs.autoUpdateFilters) {
             Prefs.autoUpdateFilters = it

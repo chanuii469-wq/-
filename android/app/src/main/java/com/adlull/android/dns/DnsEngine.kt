@@ -58,7 +58,6 @@ class DnsEngine(
         /** 앱별 규칙이 있어서 차단 여부를 정하려면 요청한 앱을 알아야 하는가 */
         fun appRulesActive(): Boolean
         fun isBlocked(mask: Int, owner: AppOwner?): Boolean
-        fun nxdomain(): Boolean
         fun logEnabled(): Boolean
         /** 시스템에 요청한 앱을 물어봄 (시스템 호출이라 느릴 수 있음) */
         fun lookupOwner(packet: UdpPacket): AppOwner?
@@ -224,10 +223,10 @@ class DnsEngine(
     private fun decide(pkt: UdpPacket, q: DnsQuery, mask: Int, owner: AppOwner?, now: Long, ownerKnown: Boolean) {
         if (host.isBlocked(mask, owner)) {
             if (ownerKnown) {
-                reply(pkt, DnsPackets.blockedResponse(pkt.payload, q, host.nxdomain()))
+                reply(pkt, DnsPackets.blockedResponse(pkt.payload, q))
                 host.record(q.name, q.qtype, true, owner)
             } else {
-                replyNowRecordLater(pkt, q, DnsPackets.blockedResponse(pkt.payload, q, host.nxdomain()), true, now)
+                replyNowRecordLater(pkt, q, DnsPackets.blockedResponse(pkt.payload, q), true, now)
             }
         } else {
             resolve(pkt, q, owner, now)
@@ -602,7 +601,7 @@ class DnsEngine(
         fun answer(o: AppOwner?) {
             // 이 이름 자체를 사용자가 허용해 두었으면 그대로 통과
             val block = !host.isAllowed(q.name) && host.isBlocked(mask, o)
-            reply(pkt, if (block) DnsPackets.blockedResponse(pkt.payload, q, host.nxdomain()) else resp)
+            reply(pkt, if (block) DnsPackets.blockedResponse(pkt.payload, q) else resp)
             host.record(q.name, q.qtype, block, o)
         }
         if (owner == null && host.appRulesActive() && submitOwner { answer(lookup(pkt)) }) return

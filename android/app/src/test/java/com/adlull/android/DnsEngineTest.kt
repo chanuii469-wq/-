@@ -95,7 +95,6 @@ class DnsEngineTest {
         override fun appRulesActive() = appRules
         override fun isAllowed(name: String) = name in allowed
         override fun isBlocked(mask: Int, owner: AppOwner?) = mask != 0 && !(exemptApp && owner != null)
-        override fun nxdomain() = false
         override fun logEnabled() = true
         override fun lookupOwner(packet: UdpPacket): AppOwner? {
             ownerCalls.incrementAndGet()

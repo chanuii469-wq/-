@@ -46,14 +46,14 @@ object Prefs {
     }
 
     /** DNS 요청마다 읽는 값은 메모리에 보관 (SharedPreferences 잠금 회피) */
-    class Hot(val upstream: UpstreamDns, val useDoh: Boolean, val nxdomain: Boolean, val logQueries: Boolean)
+    class Hot(val upstream: UpstreamDns, val useDoh: Boolean, val logQueries: Boolean)
 
     @Volatile
-    var hot = Hot(UpstreamDns.AUTO, false, false, true)
+    var hot = Hot(UpstreamDns.AUTO, false, true)
         private set
 
     private fun refreshHot() {
-        hot = Hot(upstream, useDoh, nxdomain, logQueries)
+        hot = Hot(upstream, useDoh, logQueries)
     }
 
     var upstream: UpstreamDns
@@ -63,10 +63,6 @@ object Prefs {
     var useDoh: Boolean
         get() = sp.getBoolean("doh", false)
         set(v) = sp.edit().putBoolean("doh", v).apply()
-
-    var nxdomain: Boolean
-        get() = sp.getBoolean("nxdomain", false)
-        set(v) = sp.edit().putBoolean("nxdomain", v).apply()
 
     var autoStart: Boolean
         get() = sp.getBoolean("auto_start", true)
@@ -95,11 +91,6 @@ object Prefs {
     var appRulesJson: String?
         get() = sp.getString("app_rules", null)
         set(v) = sp.edit().putString("app_rules", v).apply()
-
-    /** 필터 기본값을 어느 판까지 반영했는지 */
-    var filterDefaults: Int
-        get() = sp.getInt("filter_defaults", 0)
-        set(v) = sp.edit().putInt("filter_defaults", v).apply()
 
     var subscriptionsJson: String?
         get() = sp.getString("subscriptions", null)

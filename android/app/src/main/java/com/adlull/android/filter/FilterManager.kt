@@ -39,7 +39,8 @@ object FilterManager {
     private const val TAG = "FilterManager"
     private const val MAX_BYTES = 40L * 1024 * 1024
     /** 앱을 업데이트하면(내장 목록·해석기가 바뀔 수 있음) 항상 다시 만듦 */
-    private const val CACHE_VERSION = "v2-${BuildConfig.VERSION_CODE}"
+    private const val CACHE_FORMAT = "v2-"
+    private const val CACHE_VERSION = "$CACHE_FORMAT${BuildConfig.VERSION_CODE}"
 
     private val DEFAULTS = listOf(
         FilterSub("builtin_ads", "Adlull 기본 광고 목록", "asset:default_ads.txt", "앱 광고 SDK·국내외 광고 네트워크 (내장)"),
@@ -64,7 +65,7 @@ object FilterManager {
         FilterSub(
             "hagezi_light", "HaGeZi Light",
             "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
-            "더 폭넓게 차단. 앱 설정·이미지 서버까지 막아 일부 앱이 느리게 켜질 수 있음", enabled = false,
+            "광고·추적기를 더 폭넓게 차단",
         ),
         FilterSub(
             "hagezi_pro_mini", "HaGeZi Pro mini (강력)",
@@ -96,12 +97,7 @@ object FilterManager {
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
-        var subs = loadSubs()
-        if (Prefs.filterDefaults < 1) {
-            // 1.7.0이 기본으로 켰던 HaGeZi Light는 앱이 첫 화면에 쓰는 서버까지 막아 한 번 꺼 줌 (다시 켤 수 있음)
-            subs = subs.map { if (it.id == "hagezi_light") it.copy(enabled = false) else it }
-            Prefs.filterDefaults = 1
-        }
+        val subs = loadSubs()
         saveSubs(subs)
         // 목록에서 빠진 필터(이전 버전 기본 목록 등)의 파일 정리
         val keep = subs.map { "${it.id}.txt" }.toSet()
@@ -277,11 +273,21 @@ object FilterManager {
     suspend fun rebuild() = mutex.withLock {
         withContext(Dispatchers.IO) {
             val sig = signature()
-            val cached = runCatching {
+            var cached: Blocklist? = null
+            runCatching {
                 DataInputStream(BufferedInputStream(cacheFile().inputStream(), 1 shl 16)).use { input ->
-                    if (input.readUTF() == sig) Blocklist.readFrom(input) else null
+                    val saved = input.readUTF()
+                    if (saved == sig) {
+                        cached = Blocklist.readFrom(input)
+                    } else if (!_ready.value && saved.startsWith(CACHE_FORMAT)) {
+                        // 앱 업데이트 직후 등: 새 목록이 완성될 때까지 기존 목록으로 바로 막기 시작
+                        val old = Blocklist.readFrom(input)
+                        Stats.blocklist = old
+                        _ruleCount.value = old.size
+                        _ready.value = true
+                    }
                 }
-            }.getOrNull()
+            }
             val list = cached ?: compile().also { bl ->
                 runCatching {
                     val tmp = File(appCtx.filesDir, "compiled.tmp")

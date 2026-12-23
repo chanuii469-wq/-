@@ -205,10 +205,14 @@ object DnsPackets {
         return out
     }
 
-    /** 차단 응답: A → 0.0.0.0, AAAA → ::, 그 외 → 빈 응답. nxdomain=true면 NXDOMAIN */
-    fun blockedResponse(query: ByteArray, q: DnsQuery, nxdomain: Boolean): ByteArray {
+    /**
+     * 차단 응답: A → 0.0.0.0, AAAA → ::, 그 외 → 빈 응답.
+     * '없는 도메인(NXDOMAIN)'으로 답하면 재시도하며 기다리는 앱이 있을 수 있어 쓰지 않는다.
+     * 0.0.0.0은 연결이 바로 거절돼 앱이 곧장 포기한다.
+     */
+    fun blockedResponse(query: ByteArray, q: DnsQuery): ByteArray {
         val question = query.copyOfRange(12, q.questionEnd)
-        val answer: ByteArray? = if (nxdomain) null else when (q.qtype) {
+        val answer: ByteArray? = when (q.qtype) {
             TYPE_A -> rr(TYPE_A, ByteArray(4))
             TYPE_AAAA -> rr(TYPE_AAAA, ByteArray(16))
             else -> null
@@ -216,7 +220,7 @@ object DnsPackets {
         val out = ByteArray(12 + question.size + (answer?.size ?: 0))
         out[0] = query[0]; out[1] = query[1]
         out[2] = (0x80 or (query[2].toInt() and 0x01)).toByte() // QR + RD 유지
-        out[3] = (0x80 or if (nxdomain) 3 else 0).toByte() // RA + RCODE
+        out[3] = 0x80.toByte() // RA, 오류 없음
         out[5] = 1
         out[7] = if (answer != null) 1 else 0
         System.arraycopy(question, 0, out, 12, question.size)

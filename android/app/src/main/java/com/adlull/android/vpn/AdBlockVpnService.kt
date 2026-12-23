@@ -104,7 +104,6 @@ class AdBlockVpnService : VpnService() {
             return (mask and (Blocklist.ADS or Blocklist.USER) != 0 && rule.ads) ||
                 (mask and Blocklist.TRACKERS != 0 && rule.trackers)
         }
-        override fun nxdomain() = Prefs.hot.nxdomain
         override fun logEnabled() = Prefs.hot.logQueries
         override fun lookupOwner(packet: UdpPacket) = ownerApp(packet)
         override fun record(name: String, qtype: Int, blocked: Boolean, owner: AppOwner?) {

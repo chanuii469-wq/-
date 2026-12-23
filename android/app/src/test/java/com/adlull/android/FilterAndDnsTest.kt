@@ -69,7 +69,7 @@ class FilterAndDnsTest {
         val q = DnsPackets.parse(msg)!!
         assertEquals("ads.example.com", q.name)
         assertEquals(1, q.qtype)
-        val r = DnsPackets.blockedResponse(msg, q, nxdomain = false)
+        val r = DnsPackets.blockedResponse(msg, q)
         assertEquals(0x12.toByte(), r[0]); assertEquals(0x34.toByte(), r[1])
         assertEquals(0x81.toByte(), r[2]); assertEquals(0x80.toByte(), r[3])
         assertEquals(1, r[7].toInt()) // ANCOUNT
@@ -77,14 +77,16 @@ class FilterAndDnsTest {
         assertArrayEquals(ByteArray(4), r.copyOfRange(r.size - 4, r.size))
     }
 
-    @Test fun dnsBlockAaaaAndNx() {
+    @Test fun dnsBlockAaaaAndOtherTypes() {
         val msg = dnsQuery("x.io", DnsPackets.TYPE_AAAA)
         val q = DnsPackets.parse(msg)!!
-        assertEquals(msg.size + 28, DnsPackets.blockedResponse(msg, q, false).size)
-        val nx = DnsPackets.blockedResponse(msg, q, true)
-        assertEquals(0x83.toByte(), nx[3])
-        assertEquals(0, nx[7].toInt())
-        assertNull(DnsPackets.parse(nx)) // 응답은 질의로 해석하지 않음
+        assertEquals(msg.size + 28, DnsPackets.blockedResponse(msg, q).size)
+        // 주소가 아닌 질문(HTTPS 등)도 '없는 도메인'이 아니라 '빈 답'으로 (앱이 인터넷 문제로 여기지 않게)
+        val https = dnsQuery("x.io", 65)
+        val r = DnsPackets.blockedResponse(https, DnsPackets.parse(https)!!)
+        assertEquals(0x80.toByte(), r[3])
+        assertEquals(0, r[7].toInt())
+        assertNull(DnsPackets.parse(r)) // 응답은 질의로 해석하지 않음
     }
 
     @Test fun ipUdpRoundTrip() {
