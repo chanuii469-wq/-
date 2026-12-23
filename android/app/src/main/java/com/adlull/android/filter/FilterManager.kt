@@ -64,7 +64,7 @@ object FilterManager {
         FilterSub(
             "hagezi_light", "HaGeZi Light",
             "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
-            "사이트가 깨지지 않는 선에서 광고·추적기를 더 폭넓게 차단",
+            "더 폭넓게 차단. 앱 설정·이미지 서버까지 막아 일부 앱이 느리게 켜질 수 있음", enabled = false,
         ),
         FilterSub(
             "hagezi_pro_mini", "HaGeZi Pro mini (강력)",
@@ -96,7 +96,12 @@ object FilterManager {
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
-        val subs = loadSubs()
+        var subs = loadSubs()
+        if (Prefs.filterDefaults < 1) {
+            // 1.7.0이 기본으로 켰던 HaGeZi Light는 앱이 첫 화면에 쓰는 서버까지 막아 한 번 꺼 줌 (다시 켤 수 있음)
+            subs = subs.map { if (it.id == "hagezi_light") it.copy(enabled = false) else it }
+            Prefs.filterDefaults = 1
+        }
         saveSubs(subs)
         // 목록에서 빠진 필터(이전 버전 기본 목록 등)의 파일 정리
         val keep = subs.map { "${it.id}.txt" }.toSet()

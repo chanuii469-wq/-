@@ -14,8 +14,8 @@ android {
         applicationId = "com.adlull.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.7.0"
+        versionCode = 14
+        versionName = "1.7.1"
     }
 
     // 서명 키: android/keystore.properties 파일 또는 환경변수(CI)에서 읽음. 없으면 디버그 키로 서명

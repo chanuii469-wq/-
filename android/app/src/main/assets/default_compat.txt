@@ -9,3 +9,18 @@
 ! 개인정보 동의창 관리자
 @@||cmp.inmobi.com^
 @@||cmp.quantcast.com^
+! 앱이 켜질 때 답을 기다렸다가 화면을 띄우는 경우가 많은 서버 (기능 설정·딥링크)
+@@||hackle.io^
+@@||apptimize.com^
+@@||apptimize.eu^
+@@||cdn.optimizely.com^
+@@||api2.branch.io^
+@@||api3.branch.io^
+@@||cdn.branch.io^
+@@||*cdn-settings.appsflyersdk.com^
+@@||*launches.appsflyersdk.com^
+@@||*gcdsdk.appsflyersdk.com^
+@@||*dlsdk.appsflyersdk.com^
+! 이미지 서버
+@@||naverwebtoon-phinf.pstatic.net^
+@@||cfimage.moengage.com^

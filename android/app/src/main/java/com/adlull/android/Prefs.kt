@@ -96,6 +96,11 @@ object Prefs {
         get() = sp.getString("app_rules", null)
         set(v) = sp.edit().putString("app_rules", v).apply()
 
+    /** 필터 기본값을 어느 판까지 반영했는지 */
+    var filterDefaults: Int
+        get() = sp.getInt("filter_defaults", 0)
+        set(v) = sp.edit().putInt("filter_defaults", v).apply()
+
     var subscriptionsJson: String?
         get() = sp.getString("subscriptions", null)
         set(v) = sp.edit().putString("subscriptions", v).apply()

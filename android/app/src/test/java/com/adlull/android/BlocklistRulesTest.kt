@@ -88,10 +88,12 @@ class BlocklistRulesTest {
         val dir = File("src/main/assets")
         File(dir, "default_ads.txt").forEachLine { Blocklist.parseLine(it, b) }
         File(dir, "default_trackers.txt").forEachLine { Blocklist.parseLine(it, b, Blocklist.TRACKERS) }
-        b.add("googletagmanager.com", Blocklist.ADS) // 다른 목록이 막는 경우
+        // 다른 목록이 막는 경우
+        listOf("googletagmanager.com", "hackle.io", "api2.branch.io", "appsflyersdk.com").forEach { b.add(it, Blocklist.ADS) }
         File(dir, "default_compat.txt").forEachLine { Blocklist.parseLine(it, b) }
         val bl = b.build()
         listOf(
+            "sdk.hackle.io", "api2.branch.io", "01klrt-launches.appsflyersdk.com", "gcdsdk.appsflyersdk.com",
             "www.googletagmanager.com", "www.googletagservices.com", "adobe.tt.omtrdc.net", "cmp.inmobi.com",
             "www.naver.com", "ssl.pstatic.net", "www.google.com", "www.gstatic.com", "t1.daumcdn.net", "firebaseremoteconfig.googleapis.com",
         ).forEach { assertFalse(it, bl.isBlocked(it)) }
