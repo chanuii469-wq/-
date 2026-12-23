@@ -9,7 +9,10 @@ import android.os.Process
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +48,7 @@ import com.adlull.android.Stats
 import kotlinx.coroutines.delay
 
 /** 속도·발열 원인을 찾기 위한 진단 화면. 보고 있는 동안만 2초마다 갱신 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DiagnosticsScreen(modifier: Modifier, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
@@ -81,9 +85,10 @@ fun DiagnosticsScreen(modifier: Modifier, onBack: () -> Unit) {
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             rows.forEach { (k, v) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Text(k, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(v, fontWeight = FontWeight.Medium)
+                // 한 줄에 다 들어가지 않으면(긴 기기 이름, 큰 글자 설정) 값이 다음 줄로 내려감
+                FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(k, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(v, Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium)
                 }
                 HorizontalDivider()
             }
