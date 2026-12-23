@@ -115,7 +115,7 @@ private fun collect(ctx: Context, recentCpu: String): List<Pair<String, String>>
         "앱 CPU (시작 후 평균)" to "%.1f%%".format(Diagnostics.cpuSinceStart()),
         "DNS 응답 중앙값 / 느린 5%" to (p?.let { "${it.first}ms / ${it.second}ms" } ?: "-"),
         "느린 응답(0.3초+) / 실패" to "${Diagnostics.slow()} / ${Diagnostics.failures()}",
-        "DNS 요약" to (Stats.dnsInfo.value ?: "-"),
+        "DNS 요약" to (Stats.dnsSummary() ?: "-"),
         "DNS 서버 설정" to hot.upstream.name + if (hot.useDoh) " + DoH" else "",
         "사용 중인 DNS 서버" to Diagnostics.dnsServers.joinToString(", ").ifEmpty { "-" },
         "비공개 DNS" to privateDns,

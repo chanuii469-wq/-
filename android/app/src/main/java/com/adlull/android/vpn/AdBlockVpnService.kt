@@ -333,7 +333,7 @@ class AdBlockVpnService : VpnService() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_moon)
             .setContentTitle("광고 차단 중")
-            .setContentText("지금까지 ${"%,d".format(Stats.totalBlocked.value)}개 차단")
+            .setContentText("지금까지 ${"%,d".format(Stats.blockedNow())}개 차단")
             .setContentIntent(mainIntent())
             .addAction(0, "중지", stop)
             .setOngoing(true)

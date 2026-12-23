@@ -14,7 +14,7 @@ android {
         applicationId = "com.adlull.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
+        versionCode = 15
         versionName = "1.7.1"
     }
 

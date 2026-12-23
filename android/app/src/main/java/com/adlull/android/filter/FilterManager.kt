@@ -31,6 +31,8 @@ data class FilterSub(
     val custom: Boolean = false,
     val lastUpdated: Long = 0,
     val ruleCount: Int = 0,
+    /** 서버가 준 판 번호. 다음에 받을 때 보내면 바뀌지 않은 목록은 다시 받지 않음 */
+    val etag: String = "",
 ) {
     val remote: Boolean get() = url != null && !url.startsWith("asset:")
 }
@@ -124,10 +126,13 @@ object FilterManager {
                     custom = it.optBoolean("custom", false),
                     lastUpdated = it.optLong("lastUpdated"),
                     ruleCount = it.optInt("ruleCount"),
+                    etag = it.optString("etag"),
                     category = it.optInt("category", Blocklist.ADS),
                 )
             }.filter { it.custom || DEFAULTS.any { d -> d.id == it.id } } // 없어진 기본 목록 제거
-                .map { s -> DEFAULTS.firstOrNull { it.id == s.id }?.let { d -> s.copy(url = d.url, category = d.category) } ?: s }
+                .map { s -> DEFAULTS.firstOrNull { it.id == s.id }?.let { d -> 
+                    s.copy(url = d.url, category = d.category, etag = if (d.url == s.url) s.etag else "")
+                } ?: s }
             // 새 버전에서 추가된 기본 목록 합치기
             saved + DEFAULTS.filter { d -> saved.none { it.id == d.id } }
         }.getOrDefault(DEFAULTS)
@@ -140,7 +145,7 @@ object FilterManager {
                 .put("id", it.id).put("name", it.name).put("url", it.url ?: "")
                 .put("description", it.description).put("enabled", it.enabled)
                 .put("custom", it.custom).put("lastUpdated", it.lastUpdated).put("ruleCount", it.ruleCount)
-                .put("category", it.category)
+                .put("category", it.category).put("etag", it.etag)
         }).toString()
     }
 
@@ -220,8 +225,14 @@ object FilterManager {
                     readTimeout = 60_000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Adlull/1.0 (Android)")
+                    if (s.etag.isNotEmpty() && fileFor(s).exists()) setRequestProperty("If-None-Match", s.etag)
                 }
                 val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) { // 지난번 받은 것 그대로
+                    conn.disconnect()
+                    update(s.id) { it.copy(lastUpdated = System.currentTimeMillis()) }
+                    return@withContext true
+                }
                 if (code in 300..399 && redirects++ < 5) {
                     url = URL(url, conn.getHeaderField("Location"))
                     conn.disconnect()
@@ -243,12 +254,14 @@ object FilterManager {
                     }
                 }
             }
+            val etag = conn.getHeaderField("ETag").orEmpty()
             conn.disconnect()
             // 규칙이 하나라도 있는지만 확인 (전체 해석은 rebuild에서 한 번만 함)
             val valid = tmp.useLines { seq -> seq.any { Blocklist.parseRule(it) != null } }
             if (!valid) throw IllegalStateException("no rules")
-            tmp.renameTo(fileFor(s))
-            update(s.id) { it.copy(lastUpdated = System.currentTimeMillis()) }
+            // 내용이 같으면 파일을 그대로 두어 목록을 처음부터 다시 만들지 않게 함
+            if (sameContent(tmp, fileFor(s))) tmp.delete() else tmp.renameTo(fileFor(s))
+            update(s.id) { it.copy(lastUpdated = System.currentTimeMillis(), etag = etag) }
             true
         } catch (e: Exception) {
             Log.w(TAG, "download failed: ${s.url}", e)
@@ -256,6 +269,22 @@ object FilterManager {
             false
         }
     }
+
+    private fun sameContent(a: File, b: File): Boolean {
+        if (a.length() != b.length()) return false
+        a.inputStream().buffered().use { x ->
+            b.inputStream().buffered().use { y ->
+                while (true) {
+                    val c = x.read()
+                    if (c != y.read()) return false
+                    if (c < 0) return true
+                }
+            }
+        }
+    }
+
+    /** 지금 쓰고 있는 목록의 서명 (rebuild의 잠금 안에서만 사용) */
+    private var loadedSignature: String? = null
 
     private fun cacheFile() = File(appCtx.filesDir, "compiled.bin")
 
@@ -273,6 +302,7 @@ object FilterManager {
     suspend fun rebuild() = mutex.withLock {
         withContext(Dispatchers.IO) {
             val sig = signature()
+            if (sig == loadedSignature) return@withContext // 바뀐 게 없음
             var cached: Blocklist? = null
             runCatching {
                 DataInputStream(BufferedInputStream(cacheFile().inputStream(), 1 shl 16)).use { input ->
@@ -301,6 +331,7 @@ object FilterManager {
             Stats.blocklist = list
             _ruleCount.value = list.size
             _ready.value = true
+            loadedSignature = sig
         }
     }
 

@@ -6,6 +6,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 data class LogEntry(
@@ -21,6 +24,7 @@ data class LogEntry(
  * 서비스와 UI가 공유하는 실행 상태/통계.
  * DNS 요청마다 UI 상태를 갱신하면 화면이 계속 다시 그려지므로,
  * 값은 내부에만 쌓고 0.5초마다 바뀐 것만 내보낸다.
+ * 화면이 보고 있는 값만 내보내므로, 앱을 닫아 두면 기록 복사·순위 정렬을 전혀 하지 않는다.
  */
 object Stats {
     const val LOG_SIZE = 1000
@@ -77,30 +81,51 @@ object Stats {
         _totalBlocked.value = blocked
     }
 
-    // 기록이 생겼을 때만 깨어나 0.5초 뒤 한 번에 내보냄. 아무 요청이 없으면 전혀 깨어나지 않음
+    // 화면이 보고 있고 기록이 생겼을 때만 깨어나 0.5초 뒤 한 번에 내보냄
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** UI 상태 갱신 작업 시작 (앱 시작 시 한 번 호출) */
     fun startPublisher(scope: CoroutineScope) = scope.launch {
-        for (u in wake) {
-            delay(PUBLISH_MS)
-            publish()
-        }
+        // 구독 여부의 조합이 바뀔 때(화면을 열거나 탭을 옮길 때)마다 최신 값을 바로 한 번 내보냄
+        combine(watched.map { it.subscriptionCount }) { counts -> counts.map { it > 0 } }
+            .distinctUntilChanged()
+            .collectLatest { active ->
+                if (active.none { it }) return@collectLatest
+                publish()
+                for (u in wake) {
+                    delay(PUBLISH_MS)
+                    publish()
+                }
+            }
+    }
+
+    private val watched: List<MutableStateFlow<*>>
+        get() = listOf(_totalQueries, _totalBlocked, _log, _dnsInfo, _topDomains, _topApps)
+
+    private val MutableStateFlow<*>.isWatched get() = subscriptionCount.value > 0
+
+    /** 알림 표시용 최신 차단 수 (화면이 닫혀 있으면 totalBlocked는 갱신되지 않음) */
+    @Synchronized
+    fun blockedNow(): Long = blocked
+
+    /** 진단 화면용 최신 DNS 요약 */
+    @Synchronized
+    fun dnsSummary(): String? {
+        if (resolved == 0L) return null
+        val avg = if (avgUpstreamMs < 0) "–" else "${avgUpstreamMs.toInt()}ms"
+        return "DNS 평균 응답 $avg · 캐시 적중 ${cacheHits * 100 / resolved}%"
     }
 
     @Synchronized
     private fun publish() {
         _totalQueries.value = queries
         _totalBlocked.value = blocked
-        if (logDirty) {
+        if (logDirty && _log.isWatched) {
             _log.value = logBuf.toList()
             logDirty = false
         }
-        if (resolved > 0) {
-            val avg = if (avgUpstreamMs < 0) "–" else "${avgUpstreamMs.toInt()}ms"
-            _dnsInfo.value = "DNS 평균 응답 $avg · 캐시 적중 ${cacheHits * 100 / resolved}%"
-        }
-        if (topDirty) {
+        if (_dnsInfo.isWatched) _dnsInfo.value = dnsSummary()
+        if (topDirty && (_topDomains.isWatched || _topApps.isWatched)) {
             _topDomains.value = top(domainCounts)
             _topApps.value = top(appCounts)
             topDirty = false
