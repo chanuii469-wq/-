@@ -32,7 +32,7 @@ data class AppOwner(val pkg: String?, val label: String)
  *
  * 요청마다 스레드나 소켓을 새로 만들지 않고, 정해진 몇 개의 스레드로 모든 요청을 처리한다.
  *  - 터널 읽기 스레드(호출자): 패킷 해석 → 차단·캐시 응답은 그 자리에서 바로 돌려줌
- *  - I/O 스레드 1개: 미리 열어 둔 논블로킹 소켓 4개로 업스트림 응답을 받고,
+ *  - I/O 스레드 1개: 미리 열어 둔 논블로킹 소켓 8개로 업스트림 응답을 받고,
  *    응답이 늦으면 다른 서버로 다시 보내고(헤징), 시간이 지나면 실패 처리
  *  - 앱 조회 스레드 1개: '어느 앱이 요청했는지' 시스템 조회 (초당 횟수 제한)
  *  - DoH·TCP 처리 스레드: 켜져 있거나 필요할 때만, 최대 8개
@@ -73,6 +73,8 @@ class DnsEngine(
         fun cacheScope(): String
         /** DoH 주소. 꺼져 있으면 null */
         fun dohUrl(): String?
+        /** DNS를 처리하는 스레드가 시작될 때 (우선순위 조정용) */
+        fun onEngineThread() {}
         fun onResolved(ms: Long, fromCache: Boolean) {}
         fun onFailure() {}
     }
@@ -93,6 +95,7 @@ class DnsEngine(
     ) {
         val waiters = ArrayList<Waiter>(2)
         val sentAt = HashMap<InetSocketAddress, Long>(4)
+        val answered = HashSet<InetSocketAddress>(4)
         var attempts = 0
         var nextSendAt = Long.MAX_VALUE
         var deadline = Long.MAX_VALUE
@@ -107,6 +110,13 @@ class DnsEngine(
     private val lock = Any()
     private val byId = HashMap<Int, Pending>()
     private val byKey = HashMap<String, Pending>()
+    private val recent = object : LinkedHashMap<Int, Pending>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Pending>): Boolean {
+            if (size <= RECENT) return false
+            forgetLocked(eldest.value, clock())
+            return true
+        }
+    }
     private val random = SecureRandom()
     private val rttMs = ConcurrentHashMap<InetSocketAddress, Double>()
     private val failures = ConcurrentHashMap<InetSocketAddress, Int>()
@@ -186,7 +196,7 @@ class DnsEngine(
         runCatching { selector?.close() }
         ownerExec.shutdownNow()
         slowExec.shutdownNow()
-        synchronized(lock) { byId.clear(); byKey.clear() }
+        synchronized(lock) { byId.clear(); byKey.clear(); recent.clear() }
     }
 
     // ------------------------------------------------------------ 들어온 패킷
@@ -321,13 +331,27 @@ class DnsEngine(
                 synchronized(lock) { p.viaDoh = false; p.deadline = now + deadlineMs }
             }
         }
+        var first: Send? = null
+        var second: Send? = null
         synchronized(lock) {
             if (byId[p.id] !== p) return
-            sendNextLocked(p, now)
-            // 자동 모드: 기본 DNS와 가장 빠른 공용 DNS에 동시에 물어 먼저 온 답을 씀
+            first = nextSendLocked(p, now)
+            // 자동 모드: 기본 DNS의 속도를 아직 모르거나 느리면 공용 DNS에도 동시에 물어 먼저 온 답을 씀.
+            // 빠르다고 확인되면 한 곳에만 묻고, 답이 늦을 때만 공용 DNS로 넘어감 (전송·배터리 절반)
+            val main = p.servers[0]
             val firstRace = p.servers.firstOrNull { it in p.raceSet }
-            if (firstRace != null && p.servers[0] !in p.raceSet) sendToLocked(p, firstRace, now)
+            if (firstRace != null && main !in p.raceSet) {
+                if (isFast(main)) {
+                    p.attempts = p.servers.indexOf(firstRace)
+                    p.nextSendAt = now + (rttMs.getValue(main) * 2.5).toLong().coerceIn(RACE_AFTER_MS, maxHedgeMs)
+                } else {
+                    second = sendLocked(p, firstRace, now)
+                }
+            }
         }
+        // 실제 전송은 잠금 밖에서 (응답을 처리하는 스레드를 막지 않도록)
+        first?.let(::transmit)
+        second?.let(::transmit)
         wakeIfNeeded(p)
     }
 
@@ -338,31 +362,58 @@ class DnsEngine(
 
     // ------------------------------------------------------------ 업스트림 송수신
 
-    private fun sendNextLocked(p: Pending, now: Long) {
+    private class Send(val channel: DatagramChannel, val query: ByteArray, val server: InetSocketAddress)
+
+    /** 응답이 꾸준히 빠르고 최근 실패가 없는 서버 */
+    private fun isFast(s: InetSocketAddress) = (rttMs[s] ?: Double.MAX_VALUE) <= FAST_RTT_MS && failures[s] == null
+
+    private fun transmit(s: Send) {
+        try {
+            s.channel.send(ByteBuffer.wrap(s.query), s.server)
+            upstreamSends++
+        } catch (e: Exception) {
+            failures.merge(s.server, 1, Int::plus)
+        }
+    }
+
+    /** 다음에 물어볼 서버를 정하고 재전송 시각을 잡음. 보낼 곳이 없으면 null */
+    private fun nextSendLocked(p: Pending, now: Long): Send? {
         if (channels.isEmpty()) { // 소켓을 못 연 상태: 1ms마다 헛돌지 않도록 다음 시도를 미룸
             p.nextSendAt = now + 500
             rebindRequested = true
-            return
+            return null
         }
+        if (p.answered.containsAll(p.servers)) { // 물어볼 곳이 더 없음
+            p.nextSendAt = Long.MAX_VALUE
+            return null
+        }
+        // 이미 답한(더 좋은 답을 기다리는 중인) 서버는 건너뜀
+        while (p.servers[p.attempts % p.servers.size] in p.answered) p.attempts++
         val server = p.servers[p.attempts % p.servers.size]
         val round = p.attempts / p.servers.size
         p.attempts++
-        sendToLocked(p, server, now)
+        val send = sendLocked(p, server, now)
         // 다른 서버로는 빨리 넘어가되, 이미 물어본 서버에 다시 보낼 때는 최소 0.4초 기다림
         val next = p.servers[p.attempts % p.servers.size]
         val delay = hedgeDelay(server) * (1 + round)
         p.nextSendAt = now + if (next in p.sentAt) maxOf(delay, RESEND_SAME_MS) else delay
+        return send
     }
 
-    private fun sendToLocked(p: Pending, server: InetSocketAddress, now: Long) {
-        if (channels.isEmpty()) return
+    /**
+     * 같은 질문을 여러 서버에 보낼 때 서버마다 다른 소켓을 쓴다.
+     * 한 소켓으로 두 곳에 보내면, 출발 포트만 보고 연결을 구분하는 일부 공유기(NAT)가
+     * 먼저 물어본 서버의 답을 버린다.
+     */
+    private fun channelFor(p: Pending, server: InetSocketAddress): DatagramChannel {
+        val index = p.servers.indexOf(server).coerceAtLeast(0) % PER_QUERY
+        return channels[(p.id % (channels.size / PER_QUERY)) * PER_QUERY + index]
+    }
+
+    private fun sendLocked(p: Pending, server: InetSocketAddress, now: Long): Send? {
+        if (channels.isEmpty()) return null
         p.sentAt.putIfAbsent(server, now)
-        try {
-            channels[p.id % channels.size].send(ByteBuffer.wrap(p.query), server)
-            upstreamSends++
-        } catch (e: Exception) {
-            failures.merge(server, 1, Int::plus)
-        }
+        return Send(channelFor(p, server), p.query, server)
     }
 
     /** 서버 응답이 이 시간 안에 안 오면 다음 서버에도 보냄 */
@@ -377,6 +428,7 @@ class DnsEngine(
 
     private fun ioLoop() {
         val sel = selector ?: return
+        host.onEngineThread()
         val buf = ByteBuffer.allocate(65535)
         while (running) {
             try {
@@ -424,11 +476,13 @@ class DnsEngine(
         val id = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
         val now = clock()
         val p: Pending
+        var best = data
         var tcpServer: InetSocketAddress? = null
         synchronized(lock) {
-            p = byId[id] ?: return // 이미 끝난 질의의 늦은 응답 등
+            p = byId[id] ?: run { learnFromLate(id, from, data, now); return }
             val sent = p.sentAt[from] ?: return // 보낸 적 없는 곳에서 온 응답은 무시 (위조 방지)
             if (!sameQuestion(data, p.q)) return
+            p.answered.add(from)
             rttMs.merge(from, (now - sent).toDouble()) { old, v -> old * 0.7 + v * 0.3 }
             failures.remove(from)
             val rcode = data[3].toInt() and 0x0F
@@ -440,7 +494,10 @@ class DnsEngine(
                     p.held = data
                     p.heldUntil = minOf(p.deadline, now + HOLD_MS)
                 }
-                return
+                // 모든 서버가 이미 답했으면 더 기다릴 이유가 없음
+                if (!p.answered.containsAll(p.servers)) return
+                // 오류(SERVFAIL)보다는 '없는 도메인'이라는 답이 더 쓸모 있음
+                p.held?.let { if (it[3].toInt() and 0x0F == RCODE_NXDOMAIN) best = it }
             }
             if (data[2].toInt() and 0x02 != 0) { // 잘린 응답 → 같은 서버에 TCP로 다시
                 if (p.tcp) return
@@ -463,21 +520,41 @@ class DnsEngine(
             }
             return
         }
-        complete(p, data)
+        complete(p, best)
+    }
+
+    /** 경쟁에서 진 서버의 늦은 답: 응답에는 안 쓰고 속도만 기록 */
+    private fun learnFromLate(id: Int, from: InetSocketAddress, data: ByteArray, now: Long) {
+        val p = recent[id] ?: return
+        val sent = p.sentAt[from] ?: return
+        if (!sameQuestion(data, p.q) || !p.answered.add(from)) return
+        rttMs.merge(from, (now - sent).toDouble()) { old, v -> old * 0.7 + v * 0.3 }
+        failures.remove(from)
+    }
+
+    /** 끝까지 답이 없던 서버는 느린 서버로 기록해 뒤로 보냄 (답 없는 서버가 계속 앞에 남지 않게) */
+    private fun forgetLocked(p: Pending, now: Long) {
+        for ((server, sent) in p.sentAt) {
+            if (server in p.answered) continue
+            val waited = minOf((now - sent).toDouble(), 1000.0)
+            if (waited > (rttMs[server] ?: DEFAULT_RTT_MS)) rttMs.merge(server, waited) { old, v -> old * 0.7 + v * 0.3 }
+        }
     }
 
     private fun onTimers(now: Long) {
         var expired: ArrayList<Pending>? = null
+        var sends: ArrayList<Send>? = null
         synchronized(lock) {
             for (p in byId.values) {
                 if (now >= p.deadline || (p.held != null && now >= p.heldUntil)) {
                     (expired ?: ArrayList<Pending>().also { expired = it }).add(p)
                 } else if (!p.viaDoh && !p.tcp && now >= p.nextSendAt) {
-                    sendNextLocked(p, now)
+                    nextSendLocked(p, now)?.let { (sends ?: ArrayList<Send>().also { l -> sends = l }).add(it) }
                 }
             }
             expired?.forEach { removeLocked(it) }
         }
+        sends?.forEach(::transmit)
         // 기다려도 더 좋은 답이 없으면 붙잡아 둔 답을, 그마저 없으면 SERVFAIL
         expired?.forEach { p -> p.held?.let { complete(p, it) } ?: fail(p) }
     }
@@ -544,6 +621,7 @@ class DnsEngine(
 
     private fun removeLocked(p: Pending) {
         byId.remove(p.id)
+        recent[p.id] = p
         if (byKey[p.key] === p) byKey.remove(p.key)
     }
 
@@ -572,12 +650,14 @@ class DnsEngine(
         // DoH 실패: 1분간 쉬고 이 질의는 일반 DNS로 이어서 처리
         dohDownUntil = clock() + DOH_BACKOFF_MS
         val now = clock()
+        var send: Send? = null
         synchronized(lock) {
             if (byId[p.id] !== p) return
             p.viaDoh = false
             p.deadline = now + deadlineMs
-            sendNextLocked(p, now)
+            send = nextSendLocked(p, now)
         }
+        send?.let(::transmit)
         wakeIfNeeded(p)
     }
 
@@ -660,11 +740,19 @@ class DnsEngine(
     }
 
     companion object {
-        private const val CHANNELS = 4
+        /** 질의 하나가 쓰는 소켓 수(서버마다 하나) × 2벌 */
+        private const val PER_QUERY = 4
+        private const val CHANNELS = PER_QUERY * 2
+        /** 끝난 질의를 이만큼 기억해 늦게 온 답으로도 서버 속도를 잼 */
+        private const val RECENT = 32
         private const val MAX_PENDING = 4096
         private const val MAX_WAITERS = 256
         /** 아직 응답 시간을 모르는 서버의 추정값 (재전송 대기 = 2.5배 = 0.15초) */
         private const val DEFAULT_RTT_MS = 60.0
+        /** 이보다 빠른 기본 DNS에는 단독으로 먼저 물음 */
+        private const val FAST_RTT_MS = 60.0
+        /** 단독으로 물은 뒤 답이 없으면 이 시간(또는 평소 응답 시간의 2.5배) 뒤 공용 DNS에도 물음 */
+        private const val RACE_AFTER_MS = 40L
         private const val HOLD_MS = 400L
         private const val RESEND_SAME_MS = 400L
         private const val RCODE_NXDOMAIN = 3

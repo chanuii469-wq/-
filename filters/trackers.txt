@@ -23,3 +23,4 @@ ads-twitter.com
 bat.bing.com
 clarity.ms
 wcs.naver.net
+sb.scorecardresearch.com

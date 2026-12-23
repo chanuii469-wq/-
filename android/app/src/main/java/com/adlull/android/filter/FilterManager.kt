@@ -49,7 +49,7 @@ object FilterManager {
         ),
         FilterSub(
             "builtin_compat", "호환성 예외", "asset:default_compat.txt",
-            "막으면 사이트가 느려지거나 멈추는 도메인은 허용 (내장)", category = Blocklist.NONE,
+            "막으면 사이트 기능이 깨질 수 있는 도메인은 허용 (내장)", category = Blocklist.NONE,
         ),
         FilterSub(
             "adguard_dns", "AdGuard DNS 필터",

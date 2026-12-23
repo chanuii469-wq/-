@@ -57,3 +57,4 @@ display.ad.daum.net
 fastlane.rubiconproject.com
 ads.rubiconproject.com
 eus.rubiconproject.com
+siape.veta.naver.com

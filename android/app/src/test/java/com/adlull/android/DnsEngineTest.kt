@@ -46,9 +46,13 @@ class DnsEngineTest {
         val wrongQuestion: Boolean = false,
         val nxdomain: Boolean = false,
         val cname: String? = null,
+        val servfail: Boolean = false,
     ) : AutoCloseable {
         val sock = DatagramSocket(0, InetAddress.getLoopbackAddress())
         val received = AtomicInteger()
+        @Volatile var stalled = false
+        /** 질문별로 어느 포트에서 물어봤는지 */
+        val askedFrom = java.util.concurrent.ConcurrentHashMap<String, Int>()
         private val sched = Executors.newSingleThreadScheduledExecutor()
         init {
             Thread {
@@ -58,9 +62,10 @@ class DnsEngineTest {
                         val p = DatagramPacket(buf, buf.size)
                         sock.receive(p)
                         received.incrementAndGet()
-                        if (silent) continue
+                        DnsPackets.question(buf.copyOf(p.length))?.let { askedFrom[it.name] = p.port }
+                        if (silent || stalled) continue
                         val q = buf.copyOf(p.length)
-                        val resp = if (cname != null) cnameAnswerFor(q, cname) else if (nxdomain) nxdomainFor(q) else answerFor(q, if (wrongQuestion) "evil.example" else null)
+                        val resp = if (servfail) DnsPackets.errorResponse(q, DnsPackets.question(q)!!, 2) else if (cname != null) cnameAnswerFor(q, cname) else if (nxdomain) nxdomainFor(q) else answerFor(q, if (wrongQuestion) "evil.example" else null)
                         val to = p.socketAddress
                         if (delayMs <= 0) sock.send(DatagramPacket(resp, resp.size, to))
                         else sched.schedule({ runCatching { sock.send(DatagramPacket(resp, resp.size, to)) } }, delayMs, TimeUnit.MILLISECONDS)
@@ -320,6 +325,55 @@ class DnsEngineTest {
         val hit = c2.get(query(7, "saved.example"), parsed, "s")
         assertNotNull(hit)
         assertEquals(7, idOf(hit!!))
+    }
+
+    /** 한 소켓으로 두 서버에 물으면 일부 공유기가 한쪽 답을 버리므로 서버마다 소켓이 달라야 함 */
+    @Test fun eachServerIsAskedFromItsOwnSocket() {
+        val a = fakeDns(delayMs = 30); val b = fakeDns(delayMs = 30)
+        val h = FakeHost(listOf(a.address), race = listOf(b.address))
+        val e = engine(h)
+        repeat(12) { send(e, it, "s$it.example", 52000 + it); assertNotNull(take(h)) }
+        Thread.sleep(80)
+        repeat(12) { assertTrue("s$it", a.askedFrom["s$it.example"] != b.askedFrom["s$it.example"]) }
+    }
+
+    /** 기본 DNS가 빠르면 공용 DNS에는 묻지 않고, 갑자기 느려지면 바로 공용 DNS로 넘어감 */
+    @Test fun fastPrimaryIsAskedAloneButPublicStepsInWhenItStalls() {
+        val primary = fakeDns(delayMs = 5); val public = fakeDns(delayMs = 5)
+        val h = FakeHost(listOf(primary.address), race = listOf(public.address))
+        val e = engine(h)
+        repeat(20) { send(e, it, "f$it.example", 56000 + it); assertNotNull(take(h)); Thread.sleep(10) }
+        val before = public.received.get()
+        repeat(30) { send(e, it, "g$it.example", 56100 + it); assertNotNull(take(h)) }
+        assertTrue("public asked ${public.received.get() - before}", public.received.get() - before <= 3)
+        primary.stalled = true
+        val t0 = System.nanoTime()
+        send(e, 1, "stall.example", 56200)
+        assertEquals(0, rcodeOf(take(h)!!.payload))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("took ${ms}ms", ms in 30..180)
+    }
+
+    /** 유일한 서버가 오류로 답하면 괜히 기다리지 않고 바로 전달 */
+    @Test fun servfailFromOnlyServerIsReturnedAtOnce() {
+        val up = FakeDns(servfail = true).also { closeables.add(it) }
+        val h = FakeHost(listOf(up.address))
+        val t0 = System.nanoTime()
+        send(engine(h), 1, "broken.example", 53000)
+        assertEquals(2, rcodeOf(take(h)!!.payload))
+        assertTrue((System.nanoTime() - t0) / 1_000_000 < 200)
+    }
+
+    /** 답이 없는 공용 DNS는 곧 뒤로 밀리고, 살아 있는 서버와 경쟁해야 함 */
+    @Test fun silentRaceServerIsDemoted() {
+        val primary = fakeDns(delayMs = 90); val dead = fakeDns(silent = true); val live = fakeDns()
+        val h = FakeHost(listOf(primary.address), race = listOf(dead.address, live.address))
+        val e = engine(h)
+        repeat(100) { send(e, it, "d$it.example", 54000 + it); assertNotNull(take(h)) }
+        val before = dead.received.get()
+        repeat(40) { send(e, it, "e$it.example", 55000 + it); assertNotNull(take(h)) }
+        assertEquals(before, dead.received.get())
+        assertTrue(live.received.get() >= 40)
     }
 
     // ---------------------------------------------------------------- 위장한 추적기(CNAME)

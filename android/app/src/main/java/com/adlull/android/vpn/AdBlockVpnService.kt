@@ -121,6 +121,12 @@ class AdBlockVpnService : VpnService() {
             if (!fromCache) Diagnostics.latency(ms)
         }
         override fun onFailure() = Diagnostics.failure()
+        override fun onEngineThread() = raisePriority()
+    }
+
+    /** 페이지를 여느라 CPU가 바쁠 때도 DNS 응답이 밀리지 않게 함 (일 자체는 아주 짧음) */
+    private fun raisePriority() {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -243,6 +249,7 @@ class AdBlockVpnService : VpnService() {
      * 끝이면 루프를 빠져나와 VPN을 다시 연결하고, 0이면 잠깐 쉰다.
      */
     private fun readLoop(pfd: ParcelFileDescriptor) {
+        raisePriority()
         val input = FileInputStream(pfd.fileDescriptor)
         val buf = ByteArray(32767)
         var empty = 0

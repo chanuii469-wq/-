@@ -1309,5 +1309,28 @@
         "other"
       ]
     }
+  },
+  {
+    "id": 58,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||siape.veta.naver.com^",
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "script",
+        "image",
+        "sub_frame",
+        "xmlhttprequest",
+        "media",
+        "font",
+        "stylesheet",
+        "ping",
+        "websocket",
+        "other"
+      ]
+    }
   }
 ]

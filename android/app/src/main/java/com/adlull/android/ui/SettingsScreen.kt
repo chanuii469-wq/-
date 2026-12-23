@@ -68,7 +68,7 @@ fun SettingsScreen(modifier: Modifier) {
                 Column {
                     Text(u.label)
                     if (u == UpstreamDns.AUTO) Text(
-                        "통신사·와이파이 DNS와 Cloudflare에 동시에 물어 먼저 온 답을 써요",
+                        "통신사·와이파이 DNS에 묻고, 느리거나 답이 늦으면 Cloudflare에도 물어 먼저 온 답을 써요",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

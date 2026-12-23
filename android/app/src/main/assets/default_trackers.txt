@@ -26,3 +26,4 @@ wcs.naver.net
 app-measurement.com
 kochava.com
 flurry.com
+sb.scorecardresearch.com
